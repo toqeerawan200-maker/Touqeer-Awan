@@ -29,5 +29,16 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Media-Player-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*.apk- name: Assemble Debug APK
+        run: ./gradlew assembleDebug -x processDebugGoogleServices  - name: Generate temporary debug keystore if missing
+        run: |
+          mkdir -p app/debug
+          if [ ! -f app/debug/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore app/debug/debug.keystore \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
           

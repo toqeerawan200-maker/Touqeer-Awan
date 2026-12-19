@@ -1,0 +1,6 @@
+{
+  "name": "VeloPlay",
+  "description": "Pro Android video & audio media player powered by Media3 ExoPlayer with gesture controls, PiP, subtitles, equalizer, sleep timer, and AMOLED theme.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

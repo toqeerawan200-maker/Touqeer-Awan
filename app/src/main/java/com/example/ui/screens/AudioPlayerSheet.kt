@@ -1,15 +1,24 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,15 +34,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Loop
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
@@ -43,16 +63,19 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,32 +86,58 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.example.R
+import com.example.data.model.AudioTapMode
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
+import com.example.data.model.MediaTagOverride
+import com.example.data.model.VisualizerStyle
 import com.example.player.PlaybackUiState
+import com.example.player.VisualizerFrame
+import com.example.ui.components.AudioWaveformVisualizer
+import com.example.ui.components.IslamicPatternOverlay
 import com.example.ui.components.MediaThumbnail
+import com.example.ui.components.RadialVisualizerHalo
 import com.example.ui.components.formatDuration
+import com.example.ui.theme.NotoNaskhArabicFamily
+import kotlinx.coroutines.delay
 
 @Composable
 fun AudioPlayerSheet(
     playbackState: PlaybackUiState,
+    volumeBoostPercent: Int,
+    audioTapMode: AudioTapMode,
+    doubleTapSeekSec: Int,
+    visualizerEnabled: Boolean,
+    visualizerStyle: VisualizerStyle,
+    visualizerSensitivity: Float,
+    visualizerFrame: VisualizerFrame,
+    tagOverride: MediaTagOverride?,
     isFavorite: Boolean,
     onClose: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSeekBy: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: (MediaItemData) -> Unit,
     onAddToPlaylist: (MediaItemData) -> Unit,
+    onToggleMute: () -> Unit,
+    onSetAbLoop: () -> Unit,
+    onToggleTapMode: () -> Unit,
+    onCycleVisualizerStyle: () -> Unit,
+    onOpenLyricsEditor: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
@@ -99,8 +148,18 @@ fun AudioPlayerSheet(
     val item = playbackState.currentItem ?: return
     var sliderDragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableStateOf(0f) }
+    var showLyricsOverlay by remember(item.uri) { mutableStateOf(false) }
+    var tapBadgeText by remember { mutableStateOf<String?>(null) }
+    var tapBadgeIsForward by remember { mutableStateOf(true) }
 
     BackHandler { onClose() }
+
+    LaunchedEffect(tapBadgeText) {
+        if (tapBadgeText != null) {
+            delay(650L)
+            tapBadgeText = null
+        }
+    }
 
     val rotationTransition = rememberInfiniteTransition(label = "vinyl")
     val angle by rotationTransition.animateFloat(
@@ -111,6 +170,7 @@ fun AudioPlayerSheet(
     )
 
     val displayPosMs = if (sliderDragging) dragPos.toLong() else playbackState.positionMs
+    val lyricsText = tagOverride?.lyrics.orEmpty()
 
     Box(
         modifier = modifier
@@ -118,13 +178,20 @@ fun AudioPlayerSheet(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF1F1110),
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
                         MaterialTheme.colorScheme.background,
-                        Color(0xFF06161B),
+                        MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
                 ),
             ),
     ) {
+        // Subtle geometric Mashrabiya / Khatam accent behind audio player
+        IslamicPatternOverlay(
+            color = MaterialTheme.colorScheme.primary,
+            alpha = 0.055f,
+            spacingDp = 76f,
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -147,7 +214,7 @@ fun AudioPlayerSheet(
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.cd_back),
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.size(30.dp),
                     )
                 }
@@ -161,57 +228,227 @@ fun AudioPlayerSheet(
                         color = MaterialTheme.colorScheme.secondary,
                     )
                     Text(
-                        text = item.folderName,
+                        text = if (volumeBoostPercent > 100) "${item.folderName} • BOOST $volumeBoostPercent%" else item.folderName,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
+                IconButton(onClick = onToggleMute) {
+                    Icon(
+                        imageVector = if (playbackState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = "Mute",
+                        tint = if (playbackState.isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
+                    )
+                }
                 IconButton(onClick = onOpenQueue) {
-                    Icon(Icons.Rounded.QueueMusic, stringResource(R.string.cd_queue), tint = Color.White)
+                    Icon(Icons.Rounded.QueueMusic, stringResource(R.string.cd_queue), tint = MaterialTheme.colorScheme.onBackground)
                 }
             }
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(Modifier.weight(0.4f))
 
-            // Vinyl / Artwork disc
+            // Interactive Disc / Lyrics Centerpiece with Lark-style Custom Tap & Double-Tap Seek
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.76f)
                     .aspectRatio(1f)
-                    .clip(CircleShape)
-                    .border(
-                        width = 3.dp,
-                        brush = Brush.sweepGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.8f),
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                            ),
-                        ),
-                        shape = CircleShape,
-                    )
-                    .padding(10.dp),
+                    .pointerInput(audioTapMode, doubleTapSeekSec) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                if (showLyricsOverlay) {
+                                    showLyricsOverlay = false
+                                    return@detectTapGestures
+                                }
+                                if (audioTapMode == AudioTapMode.NEXT_PREV) {
+                                    if (offset.x < size.width / 2f) {
+                                        onPrevious()
+                                        tapBadgeIsForward = false
+                                        tapBadgeText = "Previous"
+                                    } else {
+                                        onNext()
+                                        tapBadgeIsForward = true
+                                        tapBadgeText = "Next"
+                                    }
+                                } else {
+                                    onTogglePlayPause()
+                                }
+                            },
+                            onDoubleTap = { offset ->
+                                val deltaMs = doubleTapSeekSec * 1000L
+                                if (offset.x < size.width / 2f) {
+                                    onSeekBy(-deltaMs)
+                                    tapBadgeIsForward = false
+                                    tapBadgeText = "-${doubleTapSeekSec}s"
+                                } else {
+                                    onSeekBy(deltaMs)
+                                    tapBadgeIsForward = true
+                                    tapBadgeText = "+${doubleTapSeekSec}s"
+                                }
+                            },
+                        )
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                MediaThumbnail(
-                    item = item,
-                    cornerRadius = 180.dp,
-                    showDurationBadge = false,
+                if (showLyricsOverlay) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = if (lyricsText.isBlank()) Arrangement.Center else Arrangement.Top,
+                        ) {
+                            if (lyricsText.isBlank()) {
+                                Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text("No lyrics added yet", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(onClick = onOpenLyricsEditor) {
+                                    Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Lyrics / کلام")
+                                }
+                            } else {
+                                Text(
+                                    text = lyricsText,
+                                    fontFamily = NotoNaskhArabicFamily,
+                                    fontSize = 17.sp,
+                                    lineHeight = 28.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (visualizerEnabled && visualizerStyle == VisualizerStyle.RADIAL) {
+                            RadialVisualizerHalo(
+                                frame = visualizerFrame,
+                                isPlaying = playbackState.isPlaying,
+                                primaryColor = MaterialTheme.colorScheme.primary,
+                                secondaryColor = MaterialTheme.colorScheme.secondary,
+                                sensitivity = visualizerSensitivity,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize(if (visualizerEnabled && visualizerStyle == VisualizerStyle.RADIAL) 0.77f else 0.94f)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 3.dp,
+                                    brush = Brush.sweepGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.secondary,
+                                            MaterialTheme.colorScheme.primary,
+                                        ),
+                                    ),
+                                    shape = CircleShape,
+                                )
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            MediaThumbnail(
+                                item = item,
+                                cornerRadius = 180.dp,
+                                showDurationBadge = false,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(if (playbackState.isPlaying) angle else 0f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.background)
+                                    .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), CircleShape),
+                            )
+                        }
+                    }
+                }
+
+                // Animated Double-Tap / Next-Prev Gesture Badge with fade + scale spring
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = tapBadgeText != null,
+                    enter = fadeIn(tween(140)) + scaleIn(
+                        initialScale = 0.78f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ),
+                    exit = fadeOut(tween(180)) + scaleOut(
+                        targetScale = 0.86f,
+                        animationSpec = tween(180),
+                    ),
+                ) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = if (tapBadgeIsForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = tapBadgeText.orEmpty(),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (audioTapMode == AudioTapMode.NEXT_PREV) {
+                    "Tap L/R: Prev/Next • Double-tap: ±${doubleTapSeekSec}s"
+                } else {
+                    "Tap: Play/Pause • Double-tap L/R: ±${doubleTapSeekSec}s"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (visualizerEnabled) {
+                Spacer(Modifier.height(10.dp))
+                AudioWaveformVisualizer(
+                    frame = visualizerFrame,
+                    isPlaying = playbackState.isPlaying,
+                    style = if (visualizerStyle == VisualizerStyle.RADIAL) VisualizerStyle.MIRROR_WAVE else visualizerStyle,
+                    primaryColor = MaterialTheme.colorScheme.primary,
+                    secondaryColor = MaterialTheme.colorScheme.secondary,
+                    sensitivity = visualizerSensitivity,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .rotate(if (playbackState.isPlaying) angle else 0f),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF0A0B0F))
-                        .border(2.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("audio_waveform_visualizer"),
                 )
             }
 
-            Spacer(Modifier.weight(0.5f))
+            Spacer(Modifier.weight(0.35f))
 
             // Track info + Favorite
             Row(
@@ -222,7 +459,7 @@ fun AudioPlayerSheet(
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -230,7 +467,7 @@ fun AudioPlayerSheet(
                     Text(
                         text = item.artistOrFolder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -239,19 +476,19 @@ fun AudioPlayerSheet(
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = stringResource(R.string.cd_favorite),
-                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else Color.White,
+                        tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                     )
                 }
                 IconButton(onClick = { onAddToPlaylist(item) }) {
                     Icon(
                         Icons.AutoMirrored.Rounded.PlaylistAdd,
                         contentDescription = stringResource(R.string.cd_add_to_playlist),
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             // Progress Slider
             val maxDur = playbackState.durationMs.coerceAtLeast(1L).toFloat()
@@ -269,25 +506,26 @@ fun AudioPlayerSheet(
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f),
+                    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = formatDuration(displayPosMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.75f),
-                )
+                Text(formatDuration(displayPosMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Text(
-                    text = formatDuration(playbackState.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.75f),
-                )
+                if (playbackState.abStartMs != null) {
+                    val abText = if (playbackState.abEndMs != null) {
+                        "A ${formatDuration(playbackState.abStartMs)} → B ${formatDuration(playbackState.abEndMs)}"
+                    } else {
+                        "A ${formatDuration(playbackState.abStartMs)} → …"
+                    }
+                    Text(abText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Spacer(Modifier.weight(1f))
+                }
+                Text(formatDuration(playbackState.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Transport Controls
             Row(
@@ -299,16 +537,11 @@ fun AudioPlayerSheet(
                     Icon(
                         Icons.Rounded.Shuffle,
                         contentDescription = stringResource(R.string.cd_shuffle),
-                        tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.7f),
+                        tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
-                    Icon(
-                        Icons.Rounded.SkipPrevious,
-                        contentDescription = stringResource(R.string.cd_previous),
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp),
-                    )
+                    Icon(Icons.Rounded.SkipPrevious, stringResource(R.string.cd_previous), tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(36.dp))
                 }
                 Surface(
                     onClick = onTogglePlayPause,
@@ -322,18 +555,13 @@ fun AudioPlayerSheet(
                         Icon(
                             imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(40.dp),
                         )
                     }
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = stringResource(R.string.cd_next),
-                        tint = Color.White,
-                        modifier = Modifier.size(36.dp),
-                    )
+                    Icon(Icons.Rounded.SkipNext, stringResource(R.string.cd_next), tint = MaterialTheme.colorScheme.onBackground, modifier = Modifier.size(36.dp))
                 }
                 IconButton(onClick = onCycleRepeat) {
                     val isRepeatOne = playbackState.repeatMode == Player.REPEAT_MODE_ONE
@@ -341,33 +569,76 @@ fun AudioPlayerSheet(
                     Icon(
                         imageVector = if (isRepeatOne) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                         contentDescription = stringResource(R.string.cd_repeat),
-                        tint = if (isRepeatActive) MaterialTheme.colorScheme.secondary else Color.White.copy(alpha = 0.7f),
+                        tint = if (isRepeatActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Quick utility pills
+            // Utility Pills: Boost, EQ, Tap Mode, Lyrics, Edit Tags, A-B, Speed (up to 4x), Timer, Video
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                AssistChip(
+                    onClick = onOpenEqualizer,
+                    label = { Text(if (volumeBoostPercent > 100) "$volumeBoostPercent%" else "Boost") },
+                    leadingIcon = { Icon(Icons.Rounded.Bolt, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_boost_chip"),
+                )
+                AssistChip(
+                    onClick = onOpenEqualizer,
+                    label = { Text("10-Band EQ") },
+                    leadingIcon = { Icon(Icons.Rounded.Equalizer, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_eq_chip"),
+                )
+                AssistChip(
+                    onClick = onToggleTapMode,
+                    label = { Text(if (audioTapMode == AudioTapMode.NEXT_PREV) "Tap: Skip" else "Tap: Play") },
+                    leadingIcon = { Icon(Icons.Rounded.TouchApp, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_tap_mode_chip"),
+                )
+                AssistChip(
+                    onClick = onCycleVisualizerStyle,
+                    label = { Text(if (visualizerEnabled) visualizerStyle.label.substringBefore(" ") else "Viz Off") },
+                    leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_viz_style_chip"),
+                )
+                AssistChip(
+                    onClick = { showLyricsOverlay = !showLyricsOverlay },
+                    label = { Text("Lyrics") },
+                    leadingIcon = { Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_lyrics_chip"),
+                )
+                AssistChip(
+                    onClick = onOpenLyricsEditor,
+                    label = { Text("Tags") },
+                    leadingIcon = { Icon(Icons.Rounded.EditNote, null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("audio_tags_chip"),
+                )
+                AssistChip(
+                    onClick = onSetAbLoop,
+                    label = {
+                        val abLabel = when {
+                            playbackState.abStartMs == null -> "A-B"
+                            playbackState.abEndMs == null -> "Set B"
+                            else -> "A-B On"
+                        }
+                        Text(abLabel)
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.Loop, null, modifier = Modifier.size(16.dp)) },
+                )
+                val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
                 AssistChip(
                     onClick = {
                         val nextIdx = (speeds.indexOfFirst { kotlin.math.abs(it - playbackState.playbackSpeed) < 0.05f } + 1) % speeds.size
                         onSetSpeed(speeds[nextIdx])
                     },
-                    label = { Text("%.2gx".format(playbackState.playbackSpeed), color = Color.White) },
-                    leadingIcon = { Icon(Icons.Rounded.Speed, null, tint = Color.White, modifier = Modifier.size(16.dp)) },
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                )
-                AssistChip(
-                    onClick = onOpenEqualizer,
-                    label = { Text("EQ", color = Color.White) },
-                    leadingIcon = { Icon(Icons.Rounded.Equalizer, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp)) },
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    label = { Text("%.2gx".format(playbackState.playbackSpeed)) },
+                    leadingIcon = { Icon(Icons.Rounded.Speed, null, modifier = Modifier.size(16.dp)) },
                 )
                 AssistChip(
                     onClick = onOpenSleepTimer,
@@ -375,21 +646,19 @@ fun AudioPlayerSheet(
                         val text = if (playbackState.sleepTimerRemainingSec > 0) {
                             "%02d:%02d".format(playbackState.sleepTimerRemainingSec / 60, playbackState.sleepTimerRemainingSec % 60)
                         } else "Timer"
-                        Text(text, color = Color.White, textAlign = TextAlign.Center)
+                        Text(text)
                     },
-                    leadingIcon = { Icon(Icons.Rounded.Bedtime, null, tint = Color.White, modifier = Modifier.size(16.dp)) },
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    leadingIcon = { Icon(Icons.Rounded.Bedtime, null, modifier = Modifier.size(16.dp)) },
                 )
                 if (item.kind == MediaKind.VIDEO) {
                     AssistChip(
                         onClick = onSwitchToVideo,
-                        label = { Text("Video", color = Color.White) },
+                        label = { Text("Video") },
                         leadingIcon = { Icon(Icons.Rounded.VideoLibrary, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }

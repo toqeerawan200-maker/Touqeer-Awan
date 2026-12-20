@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -205,6 +206,7 @@ fun VideoListRow(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onAddToQueue: () -> Unit,
+    onLockToVault: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -305,6 +307,13 @@ fun VideoListRow(
                     leadingIcon = { Icon(Icons.Rounded.QueueMusic, null) },
                     onClick = { menuExpanded = false; onAddToQueue() },
                 )
+                if (onLockToVault != null) {
+                    DropdownMenuItem(
+                        text = { Text("Lock in Private Vault") },
+                        leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                        onClick = { menuExpanded = false; onLockToVault() },
+                    )
+                }
             }
         }
     }
@@ -365,6 +374,7 @@ fun AudioTrackRow(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onAddToQueue: () -> Unit,
+    onLockToVault: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -457,6 +467,13 @@ fun AudioTrackRow(
                     leadingIcon = { Icon(Icons.Rounded.QueueMusic, null) },
                     onClick = { menuExpanded = false; onAddToQueue() },
                 )
+                if (onLockToVault != null) {
+                    DropdownMenuItem(
+                        text = { Text("Lock in Private Vault") },
+                        leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                        onClick = { menuExpanded = false; onLockToVault() },
+                    )
+                }
             }
         }
     }

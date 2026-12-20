@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -82,6 +87,8 @@ fun VideosScreen(
     onToggleFavorite: (MediaItemData) -> Unit,
     onAddToPlaylist: (MediaItemData) -> Unit,
     onAddToQueue: (MediaItemData) -> Unit,
+    onLockToVault: (MediaItemData) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showFolders by rememberSaveable { mutableStateOf(false) }
@@ -125,11 +132,21 @@ fun VideosScreen(
                     )
                 }
             } else {
+                Image(
+                    painter = painterResource(R.drawable.img_islamic_logo),
+                    contentDescription = "VeloPlay Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                )
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "VeloPlay",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
                         text = "${libraryState.videos.size} video${if (libraryState.videos.size != 1) "s" else ""} • ${libraryState.videoFolders.size} folder${if (libraryState.videoFolders.size != 1) "s" else ""}",
@@ -163,6 +180,16 @@ fun VideosScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Sort,
                     contentDescription = stringResource(R.string.cd_sort),
+                )
+            }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("video_open_settings_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Open Settings",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -300,7 +327,7 @@ fun VideosScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 6.dp, bottom = bottomContentPadding),
                 ) {
-                    items(libraryState.videoFolders, key = { it.name }) { folder ->
+                    items(libraryState.videoFolders, key = { it.name }, contentType = { "video_folder" }) { folder ->
                         FolderRow(
                             folder = folder,
                             onClick = { activeFolderName = folder.name },
@@ -322,7 +349,7 @@ fun VideosScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(displayedVideos, key = { _, item -> item.uri }) { idx, item ->
+                    itemsIndexed(displayedVideos, key = { _, item -> item.uri }, contentType = { _, _ -> "video_grid_item" }) { idx, item ->
                         val prog = progressMap[item.uri]
                         val frac = if (prog != null && prog.durationMs > 0L) {
                             (prog.positionMs.toFloat() / prog.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -341,7 +368,7 @@ fun VideosScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
                 ) {
-                    itemsIndexed(displayedVideos, key = { _, item -> item.uri }) { idx, item ->
+                    itemsIndexed(displayedVideos, key = { _, item -> item.uri }, contentType = { _, _ -> "video_list_item" }) { idx, item ->
                         val prog = progressMap[item.uri]
                         val frac = if (prog != null && prog.durationMs > 0L) {
                             (prog.positionMs.toFloat() / prog.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -355,6 +382,7 @@ fun VideosScreen(
                             onToggleFavorite = { onToggleFavorite(item) },
                             onAddToPlaylist = { onAddToPlaylist(item) },
                             onAddToQueue = { onAddToQueue(item) },
+                            onLockToVault = { onLockToVault(item) },
                         )
                     }
                 }

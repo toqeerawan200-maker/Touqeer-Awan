@@ -1,116 +1,160 @@
 package com.example.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.example.data.model.ThemeMode
 
-private val ObsidianDarkScheme = darkColorScheme(
-    primary = PulseCoral,
-    onPrimary = Color.White,
-    primaryContainer = PulseCoralContainerDark,
-    onPrimaryContainer = PulseCoralLight,
-    secondary = WaveCyan,
-    onSecondary = Color(0xFF002026),
-    secondaryContainer = WaveCyanContainerDark,
-    onSecondaryContainer = WaveCyan,
+private val IslamicEmeraldGoldScheme = darkColorScheme(
+    primary = ImperialGold,
+    onPrimary = Color(0xFF1F1600),
+    primaryContainer = ImperialGoldContainer,
+    onPrimaryContainer = ImperialGoldBright,
+    secondary = EmeraldMintAccent,
+    onSecondary = Color(0xFF002418),
+    secondaryContainer = EmeraldMintContainer,
+    onSecondaryContainer = EmeraldMintAccent,
+    tertiary = ImperialGoldBright,
+    onTertiary = Color(0xFF281D00),
+    background = EmeraldDeepBg,
+    onBackground = WarmIvoryText,
+    surface = EmeraldSurface,
+    onSurface = WarmIvoryText,
+    surfaceVariant = EmeraldSurfaceHigh,
+    onSurfaceVariant = WarmSageSecondaryText,
+    surfaceContainerLowest = Color(0xFF02110C),
+    surfaceContainerLow = EmeraldSurface,
+    surfaceContainer = EmeraldSurfaceHigh,
+    surfaceContainerHigh = EmeraldSurfaceHighest,
+    surfaceContainerHighest = Color(0xFF195343),
+    outline = EmeraldOutline,
+    outlineVariant = EmeraldOutlineSubtle,
+    error = ErrorRed,
+    onError = Color.White,
+)
+
+private val IslamicNightMashrabiyaScheme = darkColorScheme(
+    primary = NightGold,
+    onPrimary = Color(0xFF241A00),
+    primaryContainer = Color(0xFF33290C),
+    onPrimaryContainer = ImperialGoldBright,
+    secondary = NightSapphire,
+    onSecondary = Color(0xFF002235),
+    secondaryContainer = NightSapphireContainer,
+    onSecondaryContainer = NightSapphire,
     tertiary = WarmAmber,
     onTertiary = Color(0xFF281900),
-    background = ObsidianBg,
-    onBackground = ObsidianTextPrimary,
-    surface = ObsidianSurface,
-    onSurface = ObsidianTextPrimary,
-    surfaceVariant = ObsidianSurfaceHigh,
-    onSurfaceVariant = ObsidianTextSecondary,
-    surfaceContainerLowest = Color(0xFF07080B),
-    surfaceContainerLow = ObsidianSurface,
-    surfaceContainer = ObsidianSurfaceHigh,
-    surfaceContainerHigh = ObsidianSurfaceHighest,
-    surfaceContainerHighest = Color(0xFF2C3142),
-    outline = ObsidianOutline,
-    outlineVariant = Color(0xFF202432),
+    background = NightBg,
+    onBackground = NightTextPrimary,
+    surface = NightSurface,
+    onSurface = NightTextPrimary,
+    surfaceVariant = NightSurfaceHigh,
+    onSurfaceVariant = NightTextSecondary,
+    surfaceContainerLowest = Color(0xFF050A16),
+    surfaceContainerLow = NightSurface,
+    surfaceContainer = NightSurfaceHigh,
+    surfaceContainerHigh = NightSurfaceHighest,
+    surfaceContainerHighest = Color(0xFF283B68),
+    outline = NightOutline,
+    outlineVariant = NightOutlineSubtle,
     error = ErrorRed,
     onError = Color.White,
 )
 
 private val AmoledDarkScheme = darkColorScheme(
-    primary = PulseCoral,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF33130C),
-    onPrimaryContainer = PulseCoralLight,
-    secondary = WaveCyan,
-    onSecondary = Color(0xFF002026),
-    secondaryContainer = Color(0xFF082228),
-    onSecondaryContainer = WaveCyan,
+    primary = ImperialGold,
+    onPrimary = Color(0xFF1F1600),
+    primaryContainer = Color(0xFF2D2308),
+    onPrimaryContainer = ImperialGoldBright,
+    secondary = AmoledTeal,
+    onSecondary = Color(0xFF002420),
+    secondaryContainer = Color(0xFF0A2925),
+    onSecondaryContainer = AmoledTeal,
     tertiary = WarmAmber,
     onTertiary = Color(0xFF281900),
     background = AmoledBg,
-    onBackground = ObsidianTextPrimary,
+    onBackground = WarmIvoryText,
     surface = AmoledSurface,
-    onSurface = ObsidianTextPrimary,
+    onSurface = WarmIvoryText,
     surfaceVariant = AmoledSurfaceHigh,
-    onSurfaceVariant = ObsidianTextSecondary,
+    onSurfaceVariant = WarmSageSecondaryText,
     surfaceContainerLowest = AmoledBg,
     surfaceContainerLow = AmoledSurface,
     surfaceContainer = AmoledSurfaceHigh,
     surfaceContainerHigh = AmoledSurfaceHighest,
-    surfaceContainerHighest = Color(0xFF262630),
+    surfaceContainerHighest = Color(0xFF262E2B),
     outline = AmoledOutline,
-    outlineVariant = Color(0xFF1A1A22),
+    outlineVariant = Color(0xFF19211E),
     error = ErrorRed,
     onError = Color.White,
 )
 
-private val StudioLightScheme = lightColorScheme(
-    primary = PulseCoral,
+private val ClassicLightScheme = lightColorScheme(
+    primary = ClassicLightEmerald,
     onPrimary = Color.White,
-    primaryContainer = PulseCoralContainerLight,
-    onPrimaryContainer = Color(0xFF5A1607),
-    secondary = WaveCyanDark,
+    primaryContainer = ClassicLightEmeraldContainer,
+    onPrimaryContainer = Color(0xFF023828),
+    secondary = ClassicLightGold,
     onSecondary = Color.White,
-    secondaryContainer = WaveCyanContainerLight,
-    onSecondaryContainer = Color(0xFF043440),
-    tertiary = Color(0xFFD97706),
+    secondaryContainer = ClassicLightGoldContainer,
+    onSecondaryContainer = Color(0xFF473102),
+    tertiary = Color(0xFFC27803),
     onTertiary = Color.White,
-    background = StudioLightBg,
-    onBackground = StudioLightTextPrimary,
-    surface = StudioLightSurface,
-    onSurface = StudioLightTextPrimary,
-    surfaceVariant = StudioLightSurfaceHigh,
-    onSurfaceVariant = StudioLightTextSecondary,
+    background = ClassicLightBg,
+    onBackground = ClassicLightTextPrimary,
+    surface = ClassicLightSurface,
+    onSurface = ClassicLightTextPrimary,
+    surfaceVariant = ClassicLightSurfaceHigh,
+    onSurfaceVariant = ClassicLightTextSecondary,
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = StudioLightBg,
-    surfaceContainer = StudioLightSurfaceHigh,
-    surfaceContainerHigh = StudioLightSurfaceHighest,
-    surfaceContainerHighest = Color(0xFFDADEEB),
-    outline = StudioLightOutline,
-    outlineVariant = Color(0xFFE5E8F0),
+    surfaceContainerLow = ClassicLightBg,
+    surfaceContainer = ClassicLightSurfaceHigh,
+    surfaceContainerHigh = ClassicLightSurfaceHighest,
+    surfaceContainerHighest = Color(0xFFDAD4C2),
+    outline = ClassicLightOutline,
+    outlineVariant = Color(0xFFE7E2D4),
     error = Color(0xFFDC2626),
     onError = Color.White,
 )
 
 val VeloShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp),
 )
 
 @Composable
 fun VeloPlayTheme(
-    themeMode: ThemeMode = ThemeMode.AMOLED,
+    themeMode: ThemeMode = ThemeMode.ISLAMIC_EMERALD,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when (themeMode) {
-        ThemeMode.LIGHT -> StudioLightScheme
-        ThemeMode.DARK -> ObsidianDarkScheme
+        ThemeMode.ISLAMIC_EMERALD -> IslamicEmeraldGoldScheme
+        ThemeMode.ISLAMIC_NIGHT -> IslamicNightMashrabiyaScheme
         ThemeMode.AMOLED -> AmoledDarkScheme
+        ThemeMode.LIGHT -> ClassicLightScheme
+    }
+
+    val isLight = themeMode == ThemeMode.LIGHT
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = isLight
+            insetsController.isAppearanceLightNavigationBars = isLight
+        }
     }
 
     MaterialTheme(

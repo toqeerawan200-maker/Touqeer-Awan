@@ -12,6 +12,8 @@
 
     <!-- Android 13+ notification controls for MediaSession -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16+ Live Updates promoted status-bar chip (gracefully ignored on older versions) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- Foreground playback service and background audio reliability -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -21,11 +23,20 @@
     <!-- Optional network stream playback -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Private Vault biometric unlock (normal permission) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Package visibility for AndroidX Media3 Android Auto connection checks -->
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+
     <application
         android:name=".VeloPlayApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

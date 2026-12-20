@@ -7,10 +7,36 @@ enum class MediaKind {
     AUDIO,
 }
 
-enum class ThemeMode(val label: String) {
-    AMOLED("AMOLED"),
-    DARK("Dark"),
-    LIGHT("Light"),
+enum class ThemeMode(val label: String, val urduLabel: String) {
+    ISLAMIC_EMERALD("Emerald & Gold", "زمردی اور سونا"),
+    ISLAMIC_NIGHT("Mashrabiya Night", "مشربیہ نائٹ"),
+    AMOLED("AMOLED Black", "خالص سیاہ"),
+    LIGHT("Classic Light", "کلاسک لائٹ"),
+}
+
+enum class AudioTapMode(val label: String) {
+    CLASSIC("Play / Pause"),
+    NEXT_PREV("Next / Prev Tap"),
+}
+
+enum class VisualizerStyle(val label: String, val urduLabel: String) {
+    RADIAL("Radial Halo", "دائروی لہریں"),
+    BARS("Spectrum Bars", "اسپیکٹرم بارز"),
+    MIRROR_WAVE("Mirror Wave", "آئینہ ویو"),
+    RIBBON("Smooth Ribbon", "ریشم ربن"),
+}
+
+@Immutable
+data class PlaybackPreferences(
+    val playWithOtherApps: Boolean = false,
+    val gaplessPlayback: Boolean = true,
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeDurationSec: Int = 4, // 1..12s
+    val livePillEnabled: Boolean = true,
+    val liveUpdateNotifEnabled: Boolean = true,
+    val customVolumeHudEnabled: Boolean = true,
+) {
+    val crossfadeDurationMs: Long get() = crossfadeDurationSec.coerceIn(1, 12) * 1000L
 }
 
 enum class SortOption(val label: String) {
@@ -25,7 +51,27 @@ enum class AspectResizeMode(val label: String) {
     FIT("Fit"),
     FILL("Stretch"),
     ZOOM("Crop"),
+    RATIO_16_9("16:9"),
+    RATIO_4_3("4:3"),
 }
+
+enum class ReverbPreset(val label: String, val presetId: Short) {
+    NONE("Off", 0),
+    SMALL_ROOM("Room", 1),
+    MEDIUM_ROOM("Studio", 2),
+    LARGE_ROOM("Hall", 3),
+    LARGE_HALL("Arena", 5),
+    PLATE("Plate", 6),
+}
+
+@Immutable
+data class MediaTagOverride(
+    val uri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val lyrics: String,
+)
 
 @Immutable
 data class MediaItemData(
@@ -92,44 +138,81 @@ data class SubtitleTrackInfo(
 )
 
 @Immutable
+data class AudioTrackInfo(
+    val id: String,
+    val label: String,
+    val language: String?,
+    val channels: Int,
+    val sampleRate: Int,
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val isSelected: Boolean,
+)
+
+@Immutable
 data class SubtitleSettings(
     val fontSizeSp: Float = 18f,
     val bgOpacity: Float = 0.55f,
+    val textColorArgb: Long = 0xFFFFFFFFL,
     val bottomPaddingDp: Float = 32f,
+    val delayMs: Long = 0L,
     val externalUri: String? = null,
     val externalLabel: String? = null,
     val enabled: Boolean = true,
 )
 
 @Immutable
+data class VideoFilterSettings(
+    val brightnessAdjust: Float = 0f, // -0.5 .. +0.5 overlay lift/dim
+    val warmthFilter: Float = 0f,     // 0f .. 0.42f night eye-care amber tint
+    val mirrored: Boolean = false,
+)
+
+@Immutable
 data class EqualizerPreset(
     val name: String,
-    val levelsDb: List<Float>, // 5 bands: 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz (-12..+12)
-    val bassBoost: Int, // 0..1000
-    val virtualizer: Int, // 0..1000 (clarity/treble spatializer)
+    // 10 bands: 31Hz, 62Hz, 125Hz, 250Hz, 500Hz, 1k, 2k, 4k, 8k, 16k (-15..+15 dB)
+    val levelsDb: List<Float>,
+    val bassBoost: Int,    // 0..1000
+    val virtualizer: Int,  // 0..1000
+    val preampDb: Float = 0f,
+    val reverbPreset: ReverbPreset = ReverbPreset.NONE,
 )
 
 object EqualizerPresets {
-    val BandLabels = listOf("60Hz", "230Hz", "910Hz", "3.6k", "14k")
+    val BandLabels = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+    val BandCount = BandLabels.size
 
     val All = listOf(
-        EqualizerPreset("Flat", listOf(0f, 0f, 0f, 0f, 0f), 0, 0),
-        EqualizerPreset("Bass Boost", listOf(8f, 5f, 0f, 1f, 2f), 700, 220),
-        EqualizerPreset("Cinema", listOf(6f, 3f, 2f, 4f, 6f), 520, 680),
-        EqualizerPreset("Vocal", listOf(-2f, 1f, 6f, 5f, 2f), 120, 260),
-        EqualizerPreset("Rock", listOf(5f, 3f, -1f, 4f, 6f), 450, 320),
-        EqualizerPreset("Pop", listOf(-1f, 3f, 5f, 4f, 2f), 300, 250),
-        EqualizerPreset("Classical", listOf(4f, 2f, -2f, 3f, 5f), 180, 500),
-        EqualizerPreset("Electronic", listOf(7f, 4f, 0f, 3f, 7f), 620, 560),
+        EqualizerPreset("Flat", listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f), 0, 0, 0f),
+        EqualizerPreset("Ultra Bass", listOf(12f, 11f, 9f, 5f, 1f, 0f, 1f, 2f, 3f, 4f), 950, 320, 2f),
+        EqualizerPreset("Cinema 3D", listOf(9f, 8f, 5f, 2f, 1f, 3f, 6f, 7f, 8f, 9f), 760, 880, 2.5f, ReverbPreset.LARGE_ROOM),
+        EqualizerPreset("Loudness MAX", listOf(10f, 9f, 7f, 5f, 5f, 6f, 7f, 8f, 10f, 11f), 820, 560, 6f),
+        EqualizerPreset("Turbo Vocal", listOf(-4f, -3f, -1f, 2f, 6f, 9f, 10f, 8f, 4f, 1f), 150, 340, 2f),
+        EqualizerPreset("Naat / Recitation", listOf(-2f, -1f, 1f, 3f, 6f, 8f, 7f, 5f, 3f, 2f), 200, 620, 1.5f, ReverbPreset.MEDIUM_ROOM),
+        EqualizerPreset("Rock", listOf(7f, 6f, 4f, 1f, -2f, -1f, 3f, 6f, 8f, 9f), 620, 420, 1.5f),
+        EqualizerPreset("Pop", listOf(-1f, 2f, 5f, 6f, 5f, 3f, 1f, 3f, 5f, 6f), 420, 360, 1f),
+        EqualizerPreset("Hip-Hop", listOf(11f, 10f, 7f, 3f, -1f, 0f, 2f, 5f, 6f, 7f), 900, 380, 2f),
+        EqualizerPreset("Electronic", listOf(10f, 8f, 5f, 1f, -2f, 1f, 4f, 7f, 9f, 11f), 780, 740, 2f, ReverbPreset.PLATE),
+        EqualizerPreset("Classical", listOf(5f, 4f, 3f, 1f, -1f, -1f, 2f, 4f, 6f, 7f), 240, 680, 0.5f, ReverbPreset.LARGE_HALL),
+        EqualizerPreset("Jazz", listOf(4f, 3f, 2f, 3f, -1f, -1f, 2f, 4f, 5f, 6f), 320, 520, 1f, ReverbPreset.SMALL_ROOM),
+        EqualizerPreset("Night Movie", listOf(-2f, 0f, 3f, 5f, 7f, 8f, 7f, 4f, 1f, -2f), 280, 440, 3f),
     )
 }
 
 @Immutable
 data class EqualizerUiState(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val presetName: String = "Flat",
-    val bandLevelsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
+    val bandLevelsDb: List<Float> = List(EqualizerPresets.BandCount) { 0f },
     val bassBoost: Int = 0,
     val virtualizer: Int = 0,
+    val preampDb: Float = 0f,
+    val reverbPreset: ReverbPreset = ReverbPreset.NONE,
+    val voiceClarity: Boolean = false,
+    val nightMode: Boolean = false,
+    val volumeBoostPercent: Int = 100, // 0..300%
     val hardwareSupported: Boolean = true,
-)
+) {
+    val isBoostedOver100: Boolean get() = volumeBoostPercent > 100
+}

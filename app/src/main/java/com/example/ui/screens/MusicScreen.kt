@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -56,11 +57,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.MediaItemData
+import com.example.data.model.VisualizerStyle
 import com.example.player.PlaybackUiState
+import com.example.player.VisualizerFrame
 import com.example.ui.LibraryUiState
 import com.example.ui.components.AudioTrackRow
+import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.components.EmptyMediaState
 import com.example.ui.components.FolderRow
+import com.example.ui.components.IslamicPatternOverlay
 import com.example.ui.components.PermissionGateCard
 
 @Composable
@@ -68,6 +73,10 @@ fun MusicScreen(
     libraryState: LibraryUiState,
     playbackState: PlaybackUiState,
     favoriteUris: Set<String>,
+    visualizerEnabled: Boolean,
+    visualizerStyle: VisualizerStyle,
+    visualizerSensitivity: Float,
+    visualizerFrame: VisualizerFrame,
     bottomContentPadding: Dp,
     onRequestPermission: () -> Unit,
     onOpenFile: () -> Unit,
@@ -77,8 +86,10 @@ fun MusicScreen(
     onToggleFavorite: (MediaItemData) -> Unit,
     onAddToPlaylist: (MediaItemData) -> Unit,
     onAddToQueue: (MediaItemData) -> Unit,
+    onLockToVault: (MediaItemData) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showFolders by rememberSaveable { mutableStateOf(false) }
@@ -141,6 +152,16 @@ fun MusicScreen(
                     imageVector = Icons.Rounded.FolderOpen,
                     contentDescription = stringResource(R.string.cd_open_file),
                     tint = MaterialTheme.colorScheme.secondary,
+                )
+            }
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("music_open_settings_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Open Settings",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -242,6 +263,11 @@ fun MusicScreen(
                                             ),
                                         ),
                                 )
+                                IslamicPatternOverlay(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    alpha = 0.14f,
+                                    spacingDp = 56f,
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -273,6 +299,23 @@ fun MusicScreen(
                                             Spacer(Modifier.width(6.dp))
                                             Text("Shuffle All")
                                         }
+                                    }
+                                    if (visualizerEnabled) {
+                                        Spacer(Modifier.width(12.dp))
+                                        AudioWaveformVisualizer(
+                                            frame = visualizerFrame,
+                                            isPlaying = playbackState.isPlaying,
+                                            style = if (visualizerStyle == VisualizerStyle.RADIAL) VisualizerStyle.BARS else visualizerStyle,
+                                            primaryColor = MaterialTheme.colorScheme.primary,
+                                            secondaryColor = MaterialTheme.colorScheme.secondary,
+                                            sensitivity = visualizerSensitivity,
+                                            barCount = 16,
+                                            modifier = Modifier
+                                                .width(116.dp)
+                                                .height(64.dp)
+                                                .align(Alignment.Bottom)
+                                                .testTag("music_hero_visualizer"),
+                                        )
                                     }
                                 }
                             }
@@ -317,14 +360,14 @@ fun MusicScreen(
                     }
 
                     if (showFolders && activeFolder == null) {
-                        items(libraryState.audioFolders, key = { it.name }) { folder ->
+                        items(libraryState.audioFolders, key = { it.name }, contentType = { "audio_folder" }) { folder ->
                             FolderRow(
                                 folder = folder,
                                 onClick = { activeFolderName = folder.name },
                             )
                         }
                     } else {
-                        itemsIndexed(displayedTracks, key = { _, item -> item.uri }) { idx, item ->
+                        itemsIndexed(displayedTracks, key = { _, item -> item.uri }, contentType = { _, _ -> "audio_track_item" }) { idx, item ->
                             val isCurrent = playbackState.currentItem?.uri == item.uri
                             AudioTrackRow(
                                 item = item,
@@ -335,6 +378,7 @@ fun MusicScreen(
                                 onToggleFavorite = { onToggleFavorite(item) },
                                 onAddToPlaylist = { onAddToPlaylist(item) },
                                 onAddToQueue = { onAddToQueue(item) },
+                                onLockToVault = { onLockToVault(item) },
                             )
                         }
                     }

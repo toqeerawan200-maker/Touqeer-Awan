@@ -7,19 +7,20 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.ComponentActivity
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.MainViewModel
 import com.example.ui.VeloPlayRoot
 import com.example.ui.theme.VeloPlayTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         MainViewModel.Factory((application as VeloPlayApp).container)
@@ -84,7 +85,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val state = viewModel.playbackState.value
+        val isPlayerActive = state.isVideoSurfaceOpen || state.isAudioSheetOpen
+        val hudEnabled = viewModel.playbackPreferences.value.customVolumeHudEnabled
+        if (hudEnabled && isPlayerActive) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        viewModel.onHardwareVolumeKey(this, delta = 1)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        viewModel.onHardwareVolumeKey(this, delta = -1)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        viewModel.toggleCustomVolumeMute(this)
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun handleIncomingMediaIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+            viewModel.playerController.openActiveNowPlaying()
+            intent.removeExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING)
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 viewModel.openExternalUri(uri)

@@ -35,10 +35,13 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.MediaKind
 import com.example.player.PlaybackUiState
+import com.example.player.VisualizerFrame
 
 @Composable
 fun MiniPlayerBar(
     playbackState: PlaybackUiState,
+    visualizerEnabled: Boolean,
+    visualizerFrame: VisualizerFrame,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -93,6 +96,19 @@ fun MiniPlayerBar(
                         color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (visualizerEnabled && playbackState.isPlaying) {
+                    Spacer(Modifier.width(6.dp))
+                    LiveMiniWaveform(
+                        frame = visualizerFrame,
+                        isPlaying = playbackState.isPlaying,
+                        primaryColor = MaterialTheme.colorScheme.primary,
+                        secondaryColor = MaterialTheme.colorScheme.secondary,
+                        barCount = 8,
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(18.dp),
                     )
                 }
                 IconButton(

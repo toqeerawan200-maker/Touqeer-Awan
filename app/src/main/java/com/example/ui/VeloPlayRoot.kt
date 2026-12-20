@@ -18,16 +18,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.QueueMusic
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,18 +62,29 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.model.AudioTapMode
 import com.example.data.model.MediaKind
+import com.example.data.model.VisualizerStyle
 import com.example.ui.components.AddToPlaylistSheet
+import com.example.ui.components.BrandSplashScreen
+import com.example.ui.components.CustomVolumeHud
+import com.example.ui.components.FloatingVideoPopup
+import com.example.ui.components.LiveNotchMediaPill
+import com.example.ui.components.LyricsTagEditorSheet
 import com.example.ui.components.MediaPermissionHelper
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.ProAudioBottomSheet
 import com.example.ui.components.QueueBottomSheet
 import com.example.ui.components.SleepTimerSheet
+import com.example.ui.components.VaultPinDialog
 import com.example.ui.screens.AudioPlayerSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MusicScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.VideosScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -91,16 +105,41 @@ fun VeloPlayRoot(
     val subtitleDefaults by viewModel.subtitleDefaults.collectAsStateWithLifecycle()
     val resumeEnabled by viewModel.resumeEnabled.collectAsStateWithLifecycle()
     val defaultSpeed by viewModel.defaultSpeed.collectAsStateWithLifecycle()
+    val doubleTapSeekSec by viewModel.doubleTapSeekSec.collectAsStateWithLifecycle()
+    val longPressSpeed by viewModel.longPressSpeed.collectAsStateWithLifecycle()
+    val useTextureView by viewModel.useTextureView.collectAsStateWithLifecycle()
+    val audioTapMode by viewModel.audioTapMode.collectAsStateWithLifecycle()
+    val visualizerEnabled by viewModel.visualizerEnabled.collectAsStateWithLifecycle()
+    val visualizerStyle by viewModel.visualizerStyle.collectAsStateWithLifecycle()
+    val visualizerSensitivity by viewModel.visualizerSensitivity.collectAsStateWithLifecycle()
+    val visualizerFrame by viewModel.visualizerFrames.collectAsStateWithLifecycle()
+    val playbackPrefs by viewModel.playbackPreferences.collectAsStateWithLifecycle()
+    val hasVaultPin by viewModel.hasVaultPin.collectAsStateWithLifecycle()
+    val vaultBiometricEnabled by viewModel.vaultBiometricEnabled.collectAsStateWithLifecycle()
+    val isVaultUnlocked by viewModel.isVaultUnlocked.collectAsStateWithLifecycle()
     val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val favoriteUris by viewModel.favoriteUris.collectAsStateWithLifecycle()
+    val lockedMedia by viewModel.lockedMedia.collectAsStateWithLifecycle()
+    val mediaTagsMap by viewModel.mediaTagsMap.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
     val pendingPlaylistItem by viewModel.pendingPlaylistItem.collectAsStateWithLifecycle()
+    val volumeHudState by viewModel.volumeHudState.collectAsStateWithLifecycle()
     val playerInstance by viewModel.playerController.playerInstance.collectAsStateWithLifecycle()
 
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by rememberSaveable { mutableStateOf(false) }
+    var showProAudioSheet by rememberSaveable { mutableStateOf(false) }
+    var showLyricsEditor by rememberSaveable { mutableStateOf(false) }
+    var showVaultPinDialog by rememberSaveable { mutableStateOf(false) }
+    var vaultDialogSetupMode by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(1100L)
+        showSplash = false
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -129,12 +168,11 @@ fun VeloPlayRoot(
         if (uri != null) {
             viewModel.openSubtitleUri(uri)
             coroutineScope.launch {
-                snackbarHostState.showSnackbar("Subtitle track loaded")
+                snackbarHostState.showSnackbar("Subtitle track loaded (.srt/.ass/.vtt)")
             }
         }
     }
 
-    // Refresh permission status whenever user returns from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -145,14 +183,15 @@ fun VeloPlayRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Initial permission check
     LaunchedEffect(Unit) {
         viewModel.onPermissionStatusChanged(MediaPermissionHelper.hasMediaAccess(context))
     }
 
     val showVideoFullscreen = playbackState.isVideoSurfaceOpen && playbackState.hasActiveMedia
+    val showFloatingPopup = playbackState.isFloatingPopupOpen && playbackState.hasActiveMedia && !showVideoFullscreen && !inPipMode
     val showAudioSheet = playbackState.isAudioSheetOpen && playbackState.hasActiveMedia && !showVideoFullscreen
-    val showMiniPlayer = playbackState.hasActiveMedia && !showVideoFullscreen && !showAudioSheet && !inPipMode
+    val showMiniPlayer = playbackState.hasActiveMedia && !showVideoFullscreen && !showAudioSheet && !showFloatingPopup && !inPipMode
+    val showLiveNotchPill = playbackPrefs.livePillEnabled && playbackState.hasActiveMedia && !showVideoFullscreen && !showAudioSheet && !inPipMode
 
     val bottomPaddingForLists = if (showMiniPlayer) 104.dp else 24.dp
 
@@ -168,6 +207,8 @@ fun VeloPlayRoot(
                         AnimatedVisibility(visible = showMiniPlayer) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
+                                visualizerEnabled = visualizerEnabled,
+                                visualizerFrame = visualizerFrame,
                                 onExpand = {
                                     if (playbackState.currentItem?.kind == MediaKind.VIDEO && !playbackState.isAudioOnlyMode) {
                                         viewModel.playerController.openVideoSurface()
@@ -233,6 +274,18 @@ fun VeloPlayRoot(
                                 label = { Text(stringResource(R.string.nav_tools)) },
                                 modifier = Modifier.testTag("nav_tab_tools"),
                             )
+                            NavigationBarItem(
+                                selected = selectedTab == AppTab.SETTINGS,
+                                onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                                icon = {
+                                    Icon(
+                                        if (selectedTab == AppTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                                        contentDescription = stringResource(R.string.nav_settings),
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_settings)) },
+                                modifier = Modifier.testTag("nav_tab_settings"),
+                            )
                         }
                     }
                 }
@@ -268,6 +321,12 @@ fun VeloPlayRoot(
                             onClick = { viewModel.selectTab(AppTab.TOOLS) },
                             icon = { Icon(Icons.Rounded.Equalizer, null) },
                             label = { Text(stringResource(R.string.nav_tools)) },
+                        )
+                        NavigationRailItem(
+                            selected = selectedTab == AppTab.SETTINGS,
+                            onClick = { viewModel.selectTab(AppTab.SETTINGS) },
+                            icon = { Icon(Icons.Rounded.Settings, null) },
+                            label = { Text(stringResource(R.string.nav_settings)) },
                         )
                     }
                 }
@@ -310,10 +369,13 @@ fun VeloPlayRoot(
                             onAddToPlaylist = { viewModel.requestAddToPlaylist(it) },
                             onAddToQueue = {
                                 viewModel.playerController.addToQueue(it)
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Added to queue")
-                                }
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Added to queue") }
                             },
+                            onLockToVault = { item ->
+                                viewModel.lockMedia(item)
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Moved to Private Vault") }
+                            },
+                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                             modifier = contentModifier,
                         )
 
@@ -321,6 +383,10 @@ fun VeloPlayRoot(
                             libraryState = libraryState,
                             playbackState = playbackState,
                             favoriteUris = favoriteUris,
+                            visualizerEnabled = visualizerEnabled,
+                            visualizerStyle = visualizerStyle,
+                            visualizerSensitivity = visualizerSensitivity,
+                            visualizerFrame = visualizerFrame,
                             bottomContentPadding = bottomPaddingForLists,
                             onRequestPermission = {
                                 permissionLauncher.launch(MediaPermissionHelper.requiredLaunchPermissions())
@@ -348,24 +414,39 @@ fun VeloPlayRoot(
                             onAddToPlaylist = { viewModel.requestAddToPlaylist(it) },
                             onAddToQueue = {
                                 viewModel.playerController.addToQueue(it)
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar("Added to queue")
-                                }
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Added to queue") }
+                            },
+                            onLockToVault = { item ->
+                                viewModel.lockMedia(item)
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Moved to Private Vault") }
                             },
                             onOpenEqualizer = { viewModel.selectTab(AppTab.TOOLS) },
                             onOpenSleepTimer = { showSleepSheet = true },
+                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                             modifier = contentModifier,
                         )
 
                         AppTab.LIBRARY -> LibraryScreen(
                             favorites = favorites,
                             playlists = playlists,
+                            lockedMedia = lockedMedia,
+                            hasVaultPin = hasVaultPin,
+                            isVaultUnlocked = isVaultUnlocked,
                             bottomContentPadding = bottomPaddingForLists,
                             observePlaylistItems = { id -> viewModel.observePlaylistItems(id) },
                             onCreatePlaylist = { viewModel.createPlaylist(it) },
                             onDeletePlaylist = { viewModel.deletePlaylist(it) },
                             onRemoveFromPlaylist = { plId, uri -> viewModel.removeItemFromPlaylist(plId, uri) },
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
+                            onRequestVaultAuth = {
+                                vaultDialogSetupMode = !hasVaultPin
+                                showVaultPinDialog = true
+                            },
+                            onLockVault = { viewModel.setVaultUnlocked(false) },
+                            onUnlockMedia = { uri ->
+                                viewModel.unlockMedia(uri)
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Restored from Vault") }
+                            },
                             onPlayQueue = { items, idx ->
                                 val target = items.getOrNull(idx)
                                 viewModel.playerController.playQueue(
@@ -381,23 +462,94 @@ fun VeloPlayRoot(
                         AppTab.TOOLS -> ToolsScreen(
                             eqState = eqState,
                             playbackState = playbackState,
-                            themeMode = themeMode,
-                            subtitleSettings = subtitleDefaults,
-                            resumeEnabled = resumeEnabled,
-                            defaultSpeed = defaultSpeed,
+                            visualizerEnabled = visualizerEnabled,
+                            visualizerStyle = visualizerStyle,
+                            visualizerSensitivity = visualizerSensitivity,
+                            visualizerFrame = visualizerFrame,
                             bottomContentPadding = bottomPaddingForLists,
+                            onBoostChange = { viewModel.setVolumeBoostPercent(it) },
+                            onToggleMute = { viewModel.playerController.toggleMute() },
                             onToggleEq = { viewModel.setEqualizerEnabled(it) },
                             onSelectPreset = { viewModel.selectEqualizerPreset(it) },
                             onUpdateBand = { idx, db -> viewModel.updateEqualizerBand(idx, db) },
                             onUpdateBass = { viewModel.updateBassBoost(it) },
                             onUpdateVirtualizer = { viewModel.updateVirtualizer(it) },
+                            onUpdatePreamp = { viewModel.updatePreampDb(it) },
+                            onSelectReverb = { viewModel.updateReverbPreset(it) },
+                            onToggleVoiceClarity = { viewModel.toggleVoiceClarity(it) },
+                            onToggleNightMode = { viewModel.toggleNightMode(it) },
+                            onToggleSkipSilence = { viewModel.playerController.setSkipSilence(it) },
+                            onPitchChange = { viewModel.playerController.setPitch(it) },
                             onResetEq = { viewModel.resetEqualizer() },
                             onOpenSleepTimer = { showSleepSheet = true },
+                            onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                            modifier = contentModifier,
+                        )
+
+                        AppTab.SETTINGS -> SettingsScreen(
+                            themeMode = themeMode,
+                            subtitleSettings = subtitleDefaults,
+                            resumeEnabled = resumeEnabled,
+                            defaultSpeed = defaultSpeed,
+                            doubleTapSeekSec = doubleTapSeekSec,
+                            longPressSpeed = longPressSpeed,
+                            useTextureView = useTextureView,
+                            audioTapMode = audioTapMode,
+                            visualizerEnabled = visualizerEnabled,
+                            visualizerStyle = visualizerStyle,
+                            visualizerSensitivity = visualizerSensitivity,
+                            visualizerFrame = visualizerFrame,
+                            isPlaying = playbackState.isPlaying,
+                            playbackPrefs = playbackPrefs,
+                            crossfadeStatus = playbackState.crossfadeStatus,
+                            canPostPromotedLiveUpdates = viewModel.canPostPromotedLiveUpdates(),
+                            hasVaultPin = hasVaultPin,
+                            vaultBiometricEnabled = vaultBiometricEnabled,
+                            bottomContentPadding = bottomPaddingForLists,
                             onSelectTheme = { viewModel.setThemeMode(it) },
+                            onToggleVisualizer = { viewModel.setVisualizerEnabled(it) },
+                            onSelectVisualizerStyle = { viewModel.setVisualizerStyle(it) },
+                            onVisualizerSensitivityChange = { viewModel.setVisualizerSensitivity(it) },
+                            onTogglePlayWithOtherApps = { enabled ->
+                                viewModel.setPlayWithOtherApps(enabled)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        if (enabled) "Audio mixing enabled (plays with other apps)"
+                                        else "Exclusive audio focus restored",
+                                    )
+                                }
+                            },
+                            onToggleGapless = { viewModel.setGaplessPlayback(it) },
+                            onToggleCrossfade = { viewModel.setCrossfadeEnabled(it) },
+                            onCrossfadeDurationChange = { viewModel.setCrossfadeDurationSec(it) },
+                            onToggleLivePill = { viewModel.setLivePillEnabled(it) },
+                            onToggleLiveUpdateNotif = { viewModel.setLiveUpdateNotifEnabled(it) },
+                            onToggleCustomVolumeHud = { viewModel.setCustomVolumeHudEnabled(it) },
+                            onOpenLiveUpdateSettings = {
+                                val opened = viewModel.openLiveUpdateSettings(context)
+                                if (!opened) {
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Notification settings unavailable on this device")
+                                    }
+                                }
+                            },
                             onSubtitleSizeChange = { viewModel.playerController.updateSubtitleFontSize(it) },
                             onSubtitleOpacityChange = { viewModel.playerController.updateSubtitleBgOpacity(it) },
                             onToggleResume = { viewModel.setResumeEnabled(it) },
                             onDefaultSpeedChange = { viewModel.setDefaultSpeed(it) },
+                            onDoubleTapSeekChange = { viewModel.setDoubleTapSeekSec(it) },
+                            onLongPressSpeedChange = { viewModel.setLongPressSpeed(it) },
+                            onToggleTextureView = { viewModel.setUseTextureView(it) },
+                            onSelectAudioTapMode = { viewModel.setAudioTapMode(it) },
+                            onSetupVaultPin = {
+                                vaultDialogSetupMode = true
+                                showVaultPinDialog = true
+                            },
+                            onToggleVaultBiometric = { viewModel.setVaultBiometricEnabled(it) },
+                            onClearVaultPin = {
+                                viewModel.clearVaultPin()
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Vault PIN removed") }
+                            },
                             onOpenFile = { openMediaLauncher.launch(arrayOf("video/*", "audio/*")) },
                             modifier = contentModifier,
                         )
@@ -406,6 +558,8 @@ fun VeloPlayRoot(
                     if (useRail && showMiniPlayer) {
                         MiniPlayerBar(
                             playbackState = playbackState,
+                            visualizerEnabled = visualizerEnabled,
+                            visualizerFrame = visualizerFrame,
                             onExpand = {
                                 if (playbackState.currentItem?.kind == MediaKind.VIDEO && !playbackState.isAudioOnlyMode) {
                                     viewModel.playerController.openVideoSurface()
@@ -426,30 +580,91 @@ fun VeloPlayRoot(
             }
         }
 
+        // In-App Live Notch Media Pill (Dynamic-Island style near status bar / punch-hole)
+        AnimatedVisibility(
+            visible = showLiveNotchPill,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 6.dp),
+        ) {
+            LiveNotchMediaPill(
+                playbackState = playbackState,
+                visualizerFrame = visualizerFrame,
+                onOpenNowPlaying = { viewModel.playerController.openActiveNowPlaying() },
+                onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
+                onNext = { viewModel.playerController.next() },
+                onPrevious = { viewModel.playerController.previous() },
+                onDismiss = { viewModel.playerController.stopAndDismiss() },
+            )
+        }
+
+        // Draggable Floating Mini Video Popup Window (Playit / MX style)
+        if (showFloatingPopup) {
+            FloatingVideoPopup(
+                player = playerInstance,
+                playbackState = playbackState,
+                volumeBoostPercent = eqState.volumeBoostPercent,
+                onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
+                onExpand = { viewModel.playerController.openVideoSurface() },
+                onClose = { viewModel.playerController.closeFloatingPopup(pausePlayback = true) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 92.dp),
+            )
+        }
+
         // Full-Screen Audio Player Sheet
         AnimatedVisibility(
             visible = showAudioSheet,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
         ) {
-            val isFav = playbackState.currentItem?.let { favoriteUris.contains(it.uri) } ?: false
+            val currentItem = playbackState.currentItem
+            val isFav = currentItem?.let { favoriteUris.contains(it.uri) } ?: false
+            val tagOverride = currentItem?.let { mediaTagsMap[it.uri] }
             AudioPlayerSheet(
                 playbackState = playbackState,
+                volumeBoostPercent = eqState.volumeBoostPercent,
+                audioTapMode = audioTapMode,
+                doubleTapSeekSec = doubleTapSeekSec,
+                visualizerEnabled = visualizerEnabled,
+                visualizerStyle = visualizerStyle,
+                visualizerSensitivity = visualizerSensitivity,
+                visualizerFrame = visualizerFrame,
+                tagOverride = tagOverride,
                 isFavorite = isFav,
                 onClose = { viewModel.playerController.closeAudioSheet() },
                 onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
                 onNext = { viewModel.playerController.next() },
                 onPrevious = { viewModel.playerController.previous() },
                 onSeekTo = { viewModel.playerController.seekTo(it) },
+                onSeekBy = { viewModel.playerController.seekBy(it) },
                 onToggleShuffle = { viewModel.playerController.toggleShuffle() },
                 onCycleRepeat = { viewModel.playerController.cycleRepeatMode() },
                 onToggleFavorite = { viewModel.toggleFavorite(it) },
                 onAddToPlaylist = { viewModel.requestAddToPlaylist(it) },
-                onOpenQueue = { showQueueSheet = true },
-                onOpenEqualizer = {
-                    viewModel.playerController.closeAudioSheet()
-                    viewModel.selectTab(AppTab.TOOLS)
+                onToggleMute = { viewModel.playerController.toggleMute() },
+                onSetAbLoop = { viewModel.playerController.setAbLoopPoint() },
+                onToggleTapMode = {
+                    val next = if (audioTapMode == AudioTapMode.CLASSIC) AudioTapMode.NEXT_PREV else AudioTapMode.CLASSIC
+                    viewModel.setAudioTapMode(next)
                 },
+                onCycleVisualizerStyle = {
+                    if (!visualizerEnabled) {
+                        viewModel.setVisualizerEnabled(true)
+                        viewModel.setVisualizerStyle(VisualizerStyle.RADIAL)
+                    } else {
+                        val styles = VisualizerStyle.entries
+                        val nextIdx = (styles.indexOf(visualizerStyle) + 1) % styles.size
+                        viewModel.setVisualizerStyle(styles[nextIdx])
+                    }
+                },
+                onOpenLyricsEditor = { showLyricsEditor = true },
+                onOpenQueue = { showQueueSheet = true },
+                onOpenEqualizer = { showProAudioSheet = true },
                 onOpenSleepTimer = { showSleepSheet = true },
                 onSwitchToVideo = { viewModel.playerController.openVideoSurface() },
                 onSetSpeed = { viewModel.playerController.setPlaybackSpeed(it) },
@@ -465,12 +680,26 @@ fun VeloPlayRoot(
             VideoPlayerScreen(
                 player = playerInstance,
                 playbackState = playbackState,
+                volumeBoostPercent = eqState.volumeBoostPercent,
+                doubleTapSeekSec = doubleTapSeekSec,
+                longPressSpeed = longPressSpeed,
+                useTextureView = useTextureView,
+                visualizerEnabled = visualizerEnabled,
+                visualizerStyle = visualizerStyle,
+                visualizerSensitivity = visualizerSensitivity,
+                visualizerFrame = visualizerFrame,
                 inPipMode = inPipMode,
                 onBack = { viewModel.playerController.closeVideoSurface() },
                 onPlayAsAudio = {
                     viewModel.playerController.playVideoAsAudio()
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar("Playing in background audio mode")
+                    }
+                },
+                onOpenFloatingPopup = {
+                    viewModel.playerController.openFloatingPopup()
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Floating popup active — drag anywhere")
                     }
                 },
                 onEnterPip = onEnterPip,
@@ -480,18 +709,64 @@ fun VeloPlayRoot(
                 onNext = { viewModel.playerController.next() },
                 onPrevious = { viewModel.playerController.previous() },
                 onSetSpeed = { viewModel.playerController.setPlaybackSpeed(it) },
+                onSetPitch = { viewModel.playerController.setPitch(it) },
+                onSetLongPressSpeed = { viewModel.setLongPressSpeed(it) },
+                onVolumeBoostChange = { viewModel.setVolumeBoostPercent(it) },
+                onToggleMute = { viewModel.playerController.toggleMute() },
+                onSetAbLoop = { viewModel.playerController.setAbLoopPoint() },
+                onSelectAudioTrack = { viewModel.playerController.selectAudioTrack(it) },
+                onUpdateVideoFilters = { transform -> viewModel.playerController.updateVideoFilters(transform) },
+                onResetVideoFilters = { viewModel.playerController.resetVideoFilters() },
                 onCycleAspect = { viewModel.playerController.cycleAspectMode() },
                 onPickSubtitleFile = {
                     openSubtitleLauncher.launch(
-                        arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream"),
+                        arrayOf(
+                            "application/x-subrip",
+                            "text/vtt",
+                            "text/x-ssa",
+                            "text/x-ass",
+                            "text/plain",
+                            "application/octet-stream",
+                        ),
                     )
                 },
                 onSelectSubtitleTrack = { viewModel.playerController.selectSubtitleTrack(it) },
                 onSubtitleSizeChange = { viewModel.playerController.updateSubtitleFontSize(it) },
                 onSubtitleOpacityChange = { viewModel.playerController.updateSubtitleBgOpacity(it) },
+                onSubtitleColorChange = { viewModel.playerController.updateSubtitleTextColorArgb(it) },
+                onSubtitleDelayChange = { viewModel.playerController.updateSubtitleDelayMs(it) },
+                onOpenProAudio = { showProAudioSheet = true },
                 onOpenQueue = { showQueueSheet = true },
                 onOpenSleepTimer = { showSleepSheet = true },
+                onScreenshotResult = { msg ->
+                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                },
             )
+        }
+
+        // Custom Hardware Volume HUD Overlay (above Video and Audio players)
+        CustomVolumeHud(
+            visible = volumeHudState.visible && (showVideoFullscreen || showAudioSheet) && playbackPrefs.customVolumeHudEnabled && !inPipMode,
+            systemVolume = volumeHudState.systemVolume,
+            maxSystemVolume = volumeHudState.maxSystemVolume,
+            isMuted = volumeHudState.isMuted,
+            volumeBoostPercent = eqState.volumeBoostPercent,
+            onVolumeChange = { level -> viewModel.setCustomSystemVolume(context, level) },
+            onBoostChange = { pct -> viewModel.setVolumeBoostPercent(pct) },
+            onToggleMute = { viewModel.toggleCustomVolumeMute(context) },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 68.dp),
+        )
+
+        // Branded Islamic Emerald & Gold Splash Screen
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            BrandSplashScreen()
         }
     }
 
@@ -537,6 +812,58 @@ fun VeloPlayRoot(
             },
             onCancel = { viewModel.playerController.cancelSleepTimer() },
             onDismiss = { showSleepSheet = false },
+        )
+    }
+
+    if (showProAudioSheet) {
+        ProAudioBottomSheet(
+            eqState = eqState,
+            isMuted = playbackState.isMuted,
+            skipSilence = playbackState.skipSilence,
+            pitch = playbackState.pitch,
+            onBoostChange = { viewModel.setVolumeBoostPercent(it) },
+            onToggleMute = { viewModel.playerController.toggleMute() },
+            onToggleEq = { viewModel.setEqualizerEnabled(it) },
+            onSelectPreset = { viewModel.selectEqualizerPreset(it) },
+            onUpdateBand = { idx, db -> viewModel.updateEqualizerBand(idx, db) },
+            onUpdateBass = { viewModel.updateBassBoost(it) },
+            onUpdateVirtualizer = { viewModel.updateVirtualizer(it) },
+            onUpdatePreamp = { viewModel.updatePreampDb(it) },
+            onSelectReverb = { viewModel.updateReverbPreset(it) },
+            onToggleVoiceClarity = { viewModel.toggleVoiceClarity(it) },
+            onToggleNightMode = { viewModel.toggleNightMode(it) },
+            onToggleSkipSilence = { viewModel.playerController.setSkipSilence(it) },
+            onPitchChange = { viewModel.playerController.setPitch(it) },
+            onResetEq = { viewModel.resetEqualizer() },
+            onDismiss = { showProAudioSheet = false },
+        )
+    }
+
+    if (showLyricsEditor) {
+        playbackState.currentItem?.let { current ->
+            LyricsTagEditorSheet(
+                item = current,
+                existingTag = mediaTagsMap[current.uri],
+                onSave = { tag ->
+                    viewModel.saveMediaTag(tag)
+                    coroutineScope.launch { snackbarHostState.showSnackbar("Lyrics & tags saved") }
+                },
+                onDismiss = { showLyricsEditor = false },
+            )
+        }
+    }
+
+    if (showVaultPinDialog) {
+        VaultPinDialog(
+            isSettingUp = vaultDialogSetupMode,
+            biometricEnabled = vaultBiometricEnabled,
+            onSetPin = { pin -> viewModel.setVaultPin(pin) },
+            onVerifyPin = { pin -> viewModel.verifyVaultPin(pin) },
+            onBiometricUnlocked = {
+                viewModel.setVaultUnlocked(true)
+                showVaultPinDialog = false
+            },
+            onDismiss = { showVaultPinDialog = false },
         )
     }
 }

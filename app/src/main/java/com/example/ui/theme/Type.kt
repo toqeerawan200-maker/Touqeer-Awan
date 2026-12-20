@@ -28,6 +28,13 @@ val JetBrainsMonoFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
+val NotoNaskhArabicFamily = FontFamily(
+    Font(R.font.noto_naskh_arabic, FontWeight.Normal),
+    Font(R.font.noto_naskh_arabic, FontWeight.Medium),
+    Font(R.font.noto_naskh_arabic, FontWeight.SemiBold),
+    Font(R.font.noto_naskh_arabic, FontWeight.Bold),
+)
+
 val VeloTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = SpaceGroteskFamily,

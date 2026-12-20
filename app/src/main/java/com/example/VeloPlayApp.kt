@@ -10,7 +10,9 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.SettingsStore
 import com.example.data.repository.LibraryRepository
 import com.example.data.repository.MediaStoreScanner
+import com.example.player.AudioFocusManager
 import com.example.player.AudioFxEngine
+import com.example.player.LivePillNotificationManager
 import com.example.player.PlayerController
 
 class AppContainer(application: Application) {
@@ -19,7 +21,15 @@ class AppContainer(application: Application) {
     val mediaStoreScanner = MediaStoreScanner(application)
     val libraryRepository = LibraryRepository(database.libraryDao(), settingsStore, mediaStoreScanner)
     val audioFxEngine = AudioFxEngine()
-    val playerController = PlayerController(application, libraryRepository, audioFxEngine)
+    val audioFocusManager = AudioFocusManager(application)
+    val livePillNotificationManager = LivePillNotificationManager(application)
+    val playerController = PlayerController(
+        context = application,
+        repository = libraryRepository,
+        audioFxEngine = audioFxEngine,
+        audioFocusManager = audioFocusManager,
+        livePillNotificationManager = livePillNotificationManager,
+    )
 }
 
 class VeloPlayApp : Application(), ImageLoaderFactory {

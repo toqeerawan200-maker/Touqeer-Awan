@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -143,8 +144,14 @@ import com.example.data.model.VisualizerStyle
 import com.example.player.PlaybackUiState
 import com.example.player.VisualizerFrame
 import com.example.ui.components.AudioWaveformVisualizer
+import com.example.ui.components.PlayerGestureLayer
+import com.example.ui.components.SpeedOverlayPill
 import com.example.ui.components.formatDuration
+import com.example.ui.components.formatSpeedLabel
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -165,6 +172,7 @@ fun VideoPlayerScreen(
     visualizerStyle: VisualizerStyle,
     visualizerSensitivity: Float,
     visualizerFrame: VisualizerFrame,
+    showClockInFullscreen: Boolean,
     inPipMode: Boolean,
     onBack: () -> Unit,
     onPlayAsAudio: () -> Unit,
@@ -219,7 +227,20 @@ fun VideoPlayerScreen(
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
     var sliderDragging by remember { mutableStateOf(false) }
     var sliderValue by remember { mutableFloatStateOf(0f) }
-    var speedBeforeHold by remember { mutableFloatStateOf(1.0f) }
+    var activeHoldSpeed by remember { mutableFloatStateOf(2.0f) }
+    var clockText by remember { mutableStateOf("") }
+
+    LaunchedEffect(showClockInFullscreen) {
+        if (!showClockInFullscreen) {
+            clockText = ""
+            return@LaunchedEffect
+        }
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        while (true) {
+            clockText = fmt.format(Date())
+            delay(15_000L)
+        }
+    }
 
     BackHandler {
         if (!isScreenLocked) onBack()
@@ -359,125 +380,74 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Gesture Layer: Tap, Configurable Double-Tap Seek, Long-Press 2x/4x Speed,
-        // Left-Swipe Brightness, Right-Swipe 0..300% Volume+Boost, Horizontal-Swipe Seek
+        // Bulletproof unified gesture layer (rememberUpdatedState, no mid-drag cancels)
         if (!inPipMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(isScreenLocked, playbackState.durationMs, playbackState.playbackSpeed, doubleTapSeekSec, longPressSpeed) {
-                        detectTapGestures(
-                            onTap = { controlsVisible = !controlsVisible },
-                            onDoubleTap = { offset ->
-                                if (isScreenLocked) return@detectTapGestures
-                                val stepMs = doubleTapSeekSec * 1000L
-                                if (offset.x < size.width / 2f) {
-                                    onSeekBy(-stepMs)
-                                    hudType = GestureHudType.DOUBLE_TAP_BACK
-                                } else {
-                                    onSeekBy(stepMs)
-                                    hudType = GestureHudType.DOUBLE_TAP_FWD
-                                }
-                            },
-                            onPress = {
-                                if (isScreenLocked) return@detectTapGestures
-                                tryAwaitRelease()
-                                if (hudType == GestureHudType.HOLD_FAST) {
-                                    onSetSpeed(speedBeforeHold)
-                                    hudType = GestureHudType.NONE
-                                }
-                            },
-                            onLongPress = {
-                                if (isScreenLocked) return@detectTapGestures
-                                speedBeforeHold = playbackState.playbackSpeed
-                                onSetSpeed(longPressSpeed)
-                                hudType = GestureHudType.HOLD_FAST
-                            },
-                        )
-                    }
-                    .pointerInput(isScreenLocked, playbackState.durationMs, playbackState.positionMs, volumeBoostPercent) {
-                        if (isScreenLocked) return@pointerInput
-                        var dragMode: GestureHudType = GestureHudType.NONE
-                        var startX = 0f
-                        var initialBrightness = 0.5f
-                        var initialCombinedVol = 100f
-                        var startPos = 0L
-
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                startX = offset.x
-                                dragMode = GestureHudType.NONE
-                                val lp = activity?.window?.attributes
-                                initialBrightness = if (lp != null && lp.screenBrightness >= 0f) {
-                                    lp.screenBrightness
-                                } else 0.5f
-                                val sysPct = (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume) * 100f
-                                initialCombinedVol = if (volumeBoostPercent > 100) volumeBoostPercent.toFloat() else sysPct
-                                startPos = playbackState.positionMs
-                                seekDeltaMs = 0L
-                                seekPreviewMs = startPos
-                            },
-                            onDragEnd = {
-                                if (dragMode == GestureHudType.SEEK) onSeekTo(seekPreviewMs)
-                                dragMode = GestureHudType.NONE
-                                hudType = GestureHudType.NONE
-                            },
-                            onDragCancel = {
-                                dragMode = GestureHudType.NONE
-                                hudType = GestureHudType.NONE
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                if (dragMode == GestureHudType.NONE) {
-                                    dragMode = if (abs(dragAmount.x) > abs(dragAmount.y) * 1.25f) {
-                                        GestureHudType.SEEK
-                                    } else if (startX < size.width / 2f) {
-                                        GestureHudType.BRIGHTNESS
-                                    } else {
-                                        GestureHudType.VOLUME
-                                    }
-                                }
-                                when (dragMode) {
-                                    GestureHudType.BRIGHTNESS -> {
-                                        val delta = -dragAmount.y / (size.height.coerceAtLeast(1) * 0.7f)
-                                        initialBrightness = (initialBrightness + delta).coerceIn(0.02f, 1.0f)
-                                        activity?.window?.let { win ->
-                                            val attrs = win.attributes
-                                            attrs.screenBrightness = initialBrightness
-                                            win.attributes = attrs
-                                        }
-                                        hudValue = initialBrightness
-                                        hudType = GestureHudType.BRIGHTNESS
-                                    }
-                                    GestureHudType.VOLUME -> {
-                                        val deltaPct = -dragAmount.y / (size.height.coerceAtLeast(1) * 0.65f) * 300f
-                                        initialCombinedVol = (initialCombinedVol + deltaPct).coerceIn(0f, 300f)
-                                        val pct = initialCombinedVol.roundToInt()
-                                        if (pct <= 100) {
-                                            val sysTarget = ((pct / 100f) * maxVolume).roundToInt().coerceIn(0, maxVolume)
-                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysTarget, 0)
-                                            onVolumeBoostChange(100)
-                                        } else {
-                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0)
-                                            onVolumeBoostChange(pct)
-                                        }
-                                        hudVolumePercent = pct
-                                        hudValue = pct / 300f
-                                        hudType = GestureHudType.VOLUME
-                                    }
-                                    GestureHudType.SEEK -> {
-                                        val deltaMs = (dragAmount.x / size.width.coerceAtLeast(1) * 120_000f).toLong()
-                                        seekDeltaMs += deltaMs
-                                        val dur = playbackState.durationMs.coerceAtLeast(1L)
-                                        seekPreviewMs = (startPos + seekDeltaMs).coerceIn(0L, dur)
-                                        hudType = GestureHudType.SEEK
-                                    }
-                                    else -> Unit
-                                }
-                            },
-                        )
-                    },
+            PlayerGestureLayer(
+                isScreenLocked = isScreenLocked,
+                activity = activity,
+                audioManager = audioManager,
+                maxVolume = maxVolume,
+                durationMs = playbackState.durationMs,
+                positionMs = playbackState.positionMs,
+                playbackSpeed = playbackState.playbackSpeed,
+                longPressSpeed = longPressSpeed,
+                doubleTapSeekSec = doubleTapSeekSec,
+                volumeBoostPercent = volumeBoostPercent,
+                onToggleControls = { controlsVisible = !controlsVisible },
+                onSeekBy = onSeekBy,
+                onSeekTo = onSeekTo,
+                onSetSpeed = onSetSpeed,
+                onVolumeBoostChange = onVolumeBoostChange,
+                onBrightnessHud = { br ->
+                    hudValue = br
+                    hudType = GestureHudType.BRIGHTNESS
+                },
+                onVolumeHud = { pct, norm ->
+                    hudVolumePercent = pct
+                    hudValue = norm
+                    hudType = GestureHudType.VOLUME
+                },
+                onSeekHud = { preview, delta ->
+                    seekPreviewMs = preview
+                    seekDeltaMs = delta
+                    hudType = GestureHudType.SEEK
+                },
+                onDoubleTapHud = { isFwd ->
+                    hudType = if (isFwd) GestureHudType.DOUBLE_TAP_FWD else GestureHudType.DOUBLE_TAP_BACK
+                },
+                onHoldSpeedHud = { speed ->
+                    activeHoldSpeed = speed
+                    hudType = GestureHudType.HOLD_FAST
+                },
+                onGestureEnded = {
+                    hudType = GestureHudType.NONE
+                },
+                modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        // Optional subtle live clock pill when fullscreen clock setting is enabled
+        if (showClockInFullscreen && clockText.isNotEmpty() && !controlsVisible && !inPipMode) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .displayCutoutPadding()
+                    .statusBarsPadding()
+                    .padding(top = 14.dp, end = 16.dp)
+                    .testTag("video_fullscreen_clock"),
+            ) {
+                Text(
+                    text = clockText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
         }
 
         if (playbackState.isBuffering && !inPipMode) {
@@ -526,25 +496,13 @@ fun VideoPlayerScreen(
                         accent = accent,
                     )
                 }
-                GestureHudType.HOLD_FAST -> Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.padding(top = 42.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.FastForward, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "${longPressSpeed.toInt()}× SPEED",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
+                GestureHudType.HOLD_FAST -> SpeedOverlayPill(
+                    activeSpeed = activeHoldSpeed,
+                    modifier = Modifier
+                        .displayCutoutPadding()
+                        .statusBarsPadding()
+                        .padding(top = 20.dp),
+                )
                 GestureHudType.SEEK -> Surface(
                     color = Color.Black.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(16.dp),
@@ -602,6 +560,7 @@ fun VideoPlayerScreen(
             ),
             modifier = Modifier
                 .align(Alignment.CenterStart)
+                .displayCutoutPadding()
                 .padding(start = 20.dp),
         ) {
             Surface(
@@ -657,13 +616,26 @@ fun VideoPlayerScreen(
                                 animationSpec = tween(160),
                             ),
                         )
+                        .displayCutoutPadding()
                         .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("video_back_btn")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                    Surface(
+                        onClick = onBack,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_back_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                        }
                     }
+                    Spacer(Modifier.width(4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = playbackState.currentItem?.title.orEmpty(),
@@ -682,26 +654,89 @@ fun VideoPlayerScreen(
                             text = infoParts.joinToString(" • "),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onOpenProAudio, modifier = Modifier.testTag("video_eq_btn")) {
-                        Icon(
-                            imageVector = if (volumeBoostPercent > 100) Icons.Rounded.Bolt else Icons.Rounded.Equalizer,
-                            contentDescription = "300% Boost & EQ",
-                            tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else Color.White,
-                        )
+                    if (showClockInFullscreen && clockText.isNotEmpty()) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Text(
+                                text = clockText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
                     }
-                    IconButton(onClick = { showAudioTrackSheet = true }, modifier = Modifier.testTag("video_audio_track_btn")) {
-                        Icon(Icons.Rounded.Audiotrack, "Audio track", tint = Color.White)
+                    Surface(
+                        onClick = onOpenProAudio,
+                        shape = CircleShape,
+                        color = if (volumeBoostPercent > 100) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                        } else Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            else Color.White.copy(alpha = 0.14f),
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_eq_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (volumeBoostPercent > 100) Icons.Rounded.Bolt else Icons.Rounded.Equalizer,
+                                contentDescription = "300% Boost & EQ",
+                                tint = if (volumeBoostPercent > 100) MaterialTheme.colorScheme.primary else Color.White,
+                            )
+                        }
                     }
-                    IconButton(onClick = { showSubtitleSheet = true }, modifier = Modifier.testTag("video_subtitles_btn")) {
-                        Icon(Icons.Rounded.Subtitles, stringResource(R.string.cd_subtitles), tint = Color.White)
+                    Surface(
+                        onClick = { showSubtitleSheet = true },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_subtitles_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Subtitles, stringResource(R.string.cd_subtitles), tint = Color.White)
+                        }
                     }
-                    IconButton(onClick = onPlayAsAudio, modifier = Modifier.testTag("video_play_as_audio_btn")) {
-                        Icon(Icons.Rounded.Headphones, stringResource(R.string.action_play_as_audio), tint = Color.White)
+                    Surface(
+                        onClick = onPlayAsAudio,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_play_as_audio_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Headphones, stringResource(R.string.action_play_as_audio), tint = Color.White)
+                        }
                     }
-                    IconButton(onClick = onEnterPip, modifier = Modifier.testTag("video_pip_btn")) {
-                        Icon(Icons.Rounded.PictureInPictureAlt, stringResource(R.string.cd_pip), tint = Color.White)
+                    Surface(
+                        onClick = onEnterPip,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_pip_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PictureInPictureAlt, stringResource(R.string.cd_pip), tint = Color.White)
+                        }
                     }
                 }
 
@@ -714,7 +749,8 @@ fun VideoPlayerScreen(
                     Surface(
                         onClick = onPrevious,
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.45f),
+                        color = Color.Black.copy(alpha = 0.56f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                         modifier = Modifier
                             .animateEnterExit(
                                 enter = fadeIn(animationSpec = tween(220, delayMillis = 30)) + scaleIn(
@@ -738,7 +774,9 @@ fun VideoPlayerScreen(
                     Surface(
                         onClick = onTogglePlayPause,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.primary,
+                        shadowElevation = 12.dp,
+                        border = androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)),
                         modifier = Modifier
                             .animateEnterExit(
                                 enter = fadeIn(animationSpec = tween(200)) + scaleIn(
@@ -761,14 +799,15 @@ fun VideoPlayerScreen(
                                 imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = stringResource(R.string.cd_play_pause),
                                 tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier.size(38.dp),
                             )
                         }
                     }
                     Surface(
                         onClick = onNext,
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.45f),
+                        color = Color.Black.copy(alpha = 0.56f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                         modifier = Modifier
                             .animateEnterExit(
                                 enter = fadeIn(animationSpec = tween(220, delayMillis = 30)) + scaleIn(
@@ -811,8 +850,9 @@ fun VideoPlayerScreen(
                                 animationSpec = tween(160),
                             ),
                         )
+                        .displayCutoutPadding()
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     if (visualizerEnabled) {
                         AudioWaveformVisualizer(
@@ -862,9 +902,47 @@ fun VideoPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // Single-line pill for Speed so labels like "2.0x" or "1.25x" NEVER wrap onto 2 lines
+                        Surface(
+                            onClick = { showSpeedSheet = true },
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (abs(playbackState.playbackSpeed - 1f) > 0.01f) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                } else Color.White.copy(alpha = 0.2f),
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("video_speed_btn"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Speed,
+                                    contentDescription = stringResource(R.string.cd_speed),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = formatSpeedLabel(playbackState.playbackSpeed),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (abs(playbackState.playbackSpeed - 1f) > 0.01f) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                         IconButton(onClick = { isScreenLocked = true }, modifier = Modifier.testTag("video_lock_btn")) {
                             Icon(Icons.Rounded.LockOpen, stringResource(R.string.cd_lock_screen), tint = Color.White)
                         }
@@ -883,6 +961,19 @@ fun VideoPlayerScreen(
                                 imageVector = if (isLandscapeLocked) Icons.Rounded.ScreenLockRotation else Icons.Rounded.ScreenRotation,
                                 contentDescription = stringResource(R.string.cd_rotate_screen),
                                 tint = if (isLandscapeLocked) MaterialTheme.colorScheme.secondary else Color.White,
+                            )
+                        }
+                        IconButton(onClick = onCycleAspect, modifier = Modifier.testTag("video_aspect_btn")) {
+                            Icon(Icons.Rounded.AspectRatio, "Aspect ratio", tint = Color.White)
+                        }
+                        IconButton(onClick = { showAudioTrackSheet = true }, modifier = Modifier.testTag("video_audio_track_btn")) {
+                            Icon(Icons.Rounded.Audiotrack, "Audio track", tint = Color.White)
+                        }
+                        IconButton(onClick = onSetAbLoop) {
+                            Icon(
+                                Icons.Rounded.Loop,
+                                contentDescription = "A-B loop",
+                                tint = if (playbackState.abStartMs != null) MaterialTheme.colorScheme.secondary else Color.White,
                             )
                         }
                         IconButton(
@@ -910,20 +1001,6 @@ fun VideoPlayerScreen(
                                 tint = if (playbackState.isMuted) MaterialTheme.colorScheme.error else Color.White,
                             )
                         }
-                        IconButton(onClick = { showSpeedSheet = true }, modifier = Modifier.testTag("video_speed_btn")) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Speed, stringResource(R.string.cd_speed), tint = Color.White, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(2.dp))
-                                Text("%.2gx".format(playbackState.playbackSpeed), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                            }
-                        }
-                        IconButton(onClick = onSetAbLoop) {
-                            Icon(
-                                Icons.Rounded.Loop,
-                                contentDescription = "A-B loop",
-                                tint = if (playbackState.abStartMs != null) MaterialTheme.colorScheme.secondary else Color.White,
-                            )
-                        }
                         IconButton(onClick = { showFilterSheet = true }, modifier = Modifier.testTag("video_filter_btn")) {
                             Icon(
                                 Icons.Rounded.Tune,
@@ -937,9 +1014,6 @@ fun VideoPlayerScreen(
                                 contentDescription = stringResource(R.string.action_sleep_timer),
                                 tint = if (playbackState.sleepTimerRemainingSec > 0) MaterialTheme.colorScheme.secondary else Color.White,
                             )
-                        }
-                        IconButton(onClick = onCycleAspect, modifier = Modifier.testTag("video_aspect_btn")) {
-                            Icon(Icons.Rounded.AspectRatio, "Aspect ratio", tint = Color.White)
                         }
                         IconButton(onClick = onOpenQueue) {
                             Icon(Icons.Rounded.QueueMusic, stringResource(R.string.cd_queue), tint = Color.White)
@@ -1070,28 +1144,38 @@ private fun GestureMeterHud(
     accent: Color,
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.80f),
-        shape = RoundedCornerShape(18.dp),
+        color = Color.Black.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 10.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.52f)),
     ) {
         Column(
             modifier = Modifier
-                .width(172.dp)
-                .padding(16.dp),
+                .width(184.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(32.dp))
-            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+            }
+            Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
                 color = accent,
                 trackColor = Color.White.copy(alpha = 0.2f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(7.dp)
+                    .height(8.dp)
                     .clip(CircleShape),
             )
-            Spacer(Modifier.height(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.Bold)
         }
     }
 }

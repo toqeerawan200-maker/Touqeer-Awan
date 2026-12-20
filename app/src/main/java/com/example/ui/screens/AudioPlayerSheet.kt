@@ -6,6 +6,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -84,9 +86,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -197,6 +202,7 @@ fun AudioPlayerSheet(
                 .fillMaxSize()
                 .widthIn(max = 560.dp)
                 .align(Alignment.Center)
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp, vertical = 12.dp),
@@ -248,19 +254,22 @@ fun AudioPlayerSheet(
 
             Spacer(Modifier.weight(0.4f))
 
-            // Interactive Disc / Lyrics Centerpiece with Lark-style Custom Tap & Double-Tap Seek
+            val currentTapMode by androidx.compose.runtime.rememberUpdatedState(audioTapMode)
+            val currentSeekSec by androidx.compose.runtime.rememberUpdatedState(doubleTapSeekSec)
+            val currentLyricsOpen by androidx.compose.runtime.rememberUpdatedState(showLyricsOverlay)
+            // Interactive Full-Width Disc / Lyrics Centerpiece with Video-style Left/Right Double-Tap Seek
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .aspectRatio(1f)
-                    .pointerInput(audioTapMode, doubleTapSeekSec) {
+                    .fillMaxWidth()
+                    .height(290.dp)
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = { offset ->
-                                if (showLyricsOverlay) {
+                                if (currentLyricsOpen) {
                                     showLyricsOverlay = false
                                     return@detectTapGestures
                                 }
-                                if (audioTapMode == AudioTapMode.NEXT_PREV) {
+                                if (currentTapMode == AudioTapMode.NEXT_PREV) {
                                     if (offset.x < size.width / 2f) {
                                         onPrevious()
                                         tapBadgeIsForward = false
@@ -275,21 +284,27 @@ fun AudioPlayerSheet(
                                 }
                             },
                             onDoubleTap = { offset ->
-                                val deltaMs = doubleTapSeekSec * 1000L
+                                val deltaMs = currentSeekSec * 1000L
                                 if (offset.x < size.width / 2f) {
                                     onSeekBy(-deltaMs)
                                     tapBadgeIsForward = false
-                                    tapBadgeText = "-${doubleTapSeekSec}s"
+                                    tapBadgeText = "-${currentSeekSec}s"
                                 } else {
                                     onSeekBy(deltaMs)
                                     tapBadgeIsForward = true
-                                    tapBadgeText = "+${doubleTapSeekSec}s"
+                                    tapBadgeText = "+${currentSeekSec}s"
                                 }
                             },
                         )
                     },
                 contentAlignment = Alignment.Center,
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.76f)
+                        .aspectRatio(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
                 if (showLyricsOverlay) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
@@ -342,9 +357,22 @@ fun AudioPlayerSheet(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
+                        val bassScale by animateFloatAsState(
+                            targetValue = if (playbackState.isPlaying && visualizerEnabled) {
+                                1f + (visualizerFrame.bass * visualizerSensitivity * 0.036f).coerceIn(0f, 0.055f)
+                            } else {
+                                1f
+                            },
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            label = "disc_bass_scale",
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxSize(if (visualizerEnabled && visualizerStyle == VisualizerStyle.RADIAL) 0.77f else 0.94f)
+                                .scale(bassScale)
                                 .clip(CircleShape)
                                 .border(
                                     width = 3.dp,
@@ -378,10 +406,14 @@ fun AudioPlayerSheet(
                         }
                     }
                 }
+                }
 
                 // Animated Double-Tap / Next-Prev Gesture Badge with fade + scale spring
                 androidx.compose.animation.AnimatedVisibility(
                     visible = tapBadgeText != null,
+                    modifier = Modifier
+                        .align(if (tapBadgeIsForward) Alignment.CenterEnd else Alignment.CenterStart)
+                        .padding(horizontal = 18.dp),
                     enter = fadeIn(tween(140)) + scaleIn(
                         initialScale = 0.78f,
                         animationSpec = spring(
@@ -433,19 +465,72 @@ fun AudioPlayerSheet(
             )
 
             if (visualizerEnabled) {
+                val haptics = LocalHapticFeedback.current
+                val energyAlpha = (0.20f + visualizerFrame.energy * 0.36f).coerceIn(0.20f, 0.56f)
+                val stripStyle = if (visualizerStyle == VisualizerStyle.RADIAL) {
+                    VisualizerStyle.MIRROR_WAVE
+                } else {
+                    visualizerStyle
+                }
                 Spacer(Modifier.height(10.dp))
-                AudioWaveformVisualizer(
-                    frame = visualizerFrame,
-                    isPlaying = playbackState.isPlaying,
-                    style = if (visualizerStyle == VisualizerStyle.RADIAL) VisualizerStyle.MIRROR_WAVE else visualizerStyle,
-                    primaryColor = MaterialTheme.colorScheme.primary,
-                    secondaryColor = MaterialTheme.colorScheme.secondary,
-                    sensitivity = visualizerSensitivity,
+                Surface(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCycleVisualizerStyle()
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = energyAlpha),
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .height(64.dp)
                         .testTag("audio_waveform_visualizer"),
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        AudioWaveformVisualizer(
+                            frame = visualizerFrame,
+                            isPlaying = playbackState.isPlaying,
+                            style = stripStyle,
+                            primaryColor = MaterialTheme.colorScheme.primary,
+                            secondaryColor = MaterialTheme.colorScheme.secondary,
+                            sensitivity = visualizerSensitivity,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (playbackState.isPlaying) {
+                                            MaterialTheme.colorScheme.primary.copy(
+                                                alpha = (0.55f + visualizerFrame.energy * 0.45f).coerceIn(0.55f, 1f),
+                                            )
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                    ),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stripStyle.label.substringBefore(" "),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.weight(0.35f))

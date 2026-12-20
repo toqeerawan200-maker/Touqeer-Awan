@@ -51,6 +51,7 @@ class SettingsStore(private val context: Context) {
         val LIVE_PILL_ENABLED = booleanPreferencesKey("live_pill_enabled")
         val LIVE_UPDATE_NOTIF_ENABLED = booleanPreferencesKey("live_update_notif_enabled")
         val CUSTOM_VOLUME_HUD_ENABLED = booleanPreferencesKey("custom_volume_hud_enabled")
+        val SHOW_CLOCK_IN_FULLSCREEN = booleanPreferencesKey("show_clock_in_fullscreen")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
@@ -135,6 +136,7 @@ class SettingsStore(private val context: Context) {
             livePillEnabled = prefs[Keys.LIVE_PILL_ENABLED] ?: true,
             liveUpdateNotifEnabled = prefs[Keys.LIVE_UPDATE_NOTIF_ENABLED] ?: true,
             customVolumeHudEnabled = prefs[Keys.CUSTOM_VOLUME_HUD_ENABLED] ?: true,
+            showClockInFullscreen = prefs[Keys.SHOW_CLOCK_IN_FULLSCREEN] ?: false,
         )
     }
 
@@ -260,6 +262,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setCustomVolumeHudEnabled(enabled: Boolean) {
         context.veloDataStore.edit { it[Keys.CUSTOM_VOLUME_HUD_ENABLED] = enabled }
+    }
+
+    suspend fun setShowClockInFullscreen(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SHOW_CLOCK_IN_FULLSCREEN] = enabled }
     }
 
     suspend fun setVaultBiometricEnabled(enabled: Boolean) {

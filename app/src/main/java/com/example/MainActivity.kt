@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -31,6 +32,14 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
         handleIncomingMediaIntent(intent)
 
         setContent {
@@ -54,7 +63,7 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val state = viewModel.playbackState.value
-        if (state.isVideoSurfaceOpen && state.isPlaying && !state.isAudioOnlyMode) {
+        if (!viewModel.isRequestingPermission && state.isVideoSurfaceOpen && state.isPlaying && !state.isAudioOnlyMode) {
             enterVideoPipMode()
         }
     }
@@ -115,13 +124,15 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIncomingMediaIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING, false) == true) {
-            viewModel.playerController.openActiveNowPlaying()
-            intent.removeExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING)
-        }
-        if (intent?.action == Intent.ACTION_VIEW) {
-            intent.data?.let { uri ->
-                viewModel.openExternalUri(uri)
+        runCatching {
+            if (intent?.getBooleanExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING, false) == true) {
+                viewModel.playerController.openActiveNowPlaying()
+                intent.removeExtra(com.example.player.LivePillNotificationManager.EXTRA_OPEN_NOW_PLAYING)
+            }
+            if (intent?.action == Intent.ACTION_VIEW) {
+                intent.data?.let { uri ->
+                    viewModel.openExternalUri(uri)
+                }
             }
         }
     }

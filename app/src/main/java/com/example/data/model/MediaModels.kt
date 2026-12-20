@@ -35,6 +35,7 @@ data class PlaybackPreferences(
     val livePillEnabled: Boolean = true,
     val liveUpdateNotifEnabled: Boolean = true,
     val customVolumeHudEnabled: Boolean = true,
+    val showClockInFullscreen: Boolean = false,
 ) {
     val crossfadeDurationMs: Long get() = crossfadeDurationSec.coerceIn(1, 12) * 1000L
 }

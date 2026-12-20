@@ -76,7 +76,15 @@ object MediaPermissionHelper {
                 context,
                 Manifest.permission.READ_MEDIA_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
-            videoGranted || audioGranted
+            val partialGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                false
+            }
+            videoGranted || audioGranted || partialGranted
         } else {
             ContextCompat.checkSelfPermission(
                 context,
@@ -86,11 +94,21 @@ object MediaPermissionHelper {
     }
 
     fun openAppSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", context.packageName, null)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    },
+                )
+            }
         }
-        context.startActivity(intent)
     }
 }
 

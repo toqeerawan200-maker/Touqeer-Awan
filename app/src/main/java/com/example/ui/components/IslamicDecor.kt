@@ -95,7 +95,68 @@ private fun DrawScope.drawEightPointStar(
     }
     path.close()
     drawPath(path, color = color, style = stroke)
-    drawCircle(color = color.copy(alpha = color.alpha * 0.65f), radius = innerRadius * 0.45f, center = center, style = stroke)
+    drawCircle(color = color.copy(alpha = color.alpha * 0.72f), radius = innerRadius * 0.45f, center = center, style = stroke)
+}
+
+/**
+ * Rich, zero-bitmap atmospheric backdrop combining a luminous radial spotlight aura,
+ * multi-stop depth gradient, and delicate Islamic 8-point geometric lattice so every
+ * screen feels lush and crafted across Emerald & Gold, Night, AMOLED, and Light themes.
+ */
+@Composable
+fun VeloAtmosphereBackground(
+    modifier: Modifier = Modifier,
+    patternAlpha: Float = 0.065f,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to colors.surfaceContainerHigh.copy(alpha = 0.58f),
+                    0.30f to colors.background,
+                    0.78f to colors.background,
+                    1f to colors.surfaceContainerLowest,
+                ),
+            ),
+    ) {
+        // Luminous corner radial aura behind headers & cards
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.primary.copy(alpha = 0.14f),
+                        colors.secondary.copy(alpha = 0.06f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.85f, size.height * 0.06f),
+                    radius = size.width * 0.92f,
+                ),
+                radius = size.width * 0.92f,
+                center = Offset(size.width * 0.85f, size.height * 0.06f),
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        colors.secondary.copy(alpha = 0.10f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.12f, size.height * 0.82f),
+                    radius = size.width * 0.75f,
+                ),
+                radius = size.width * 0.75f,
+                center = Offset(size.width * 0.12f, size.height * 0.82f),
+            )
+        }
+        IslamicPatternOverlay(
+            color = colors.primary,
+            alpha = patternAlpha,
+            spacingDp = 76f,
+        )
+        content()
+    }
 }
 
 /**

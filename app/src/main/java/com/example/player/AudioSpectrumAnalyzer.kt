@@ -77,8 +77,8 @@ class AudioSpectrumAnalyzer {
     private var lastEmitNanos = 0L
     private var sequenceCounter = 0L
 
-    // Throttle emissions to ~22ms (~45 FPS) for smooth Compose animation
-    private val minEmitIntervalNanos = 22_000_000L
+    // Throttle emissions to ~16ms (~60 FPS) for silky-smooth real-time waveform animation
+    private val minEmitIntervalNanos = 16_000_000L
 
     fun onPcmSampleMono(sample: Float) {
         if (!enabled) return
@@ -101,17 +101,17 @@ class AudioSpectrumAnalyzer {
         for (i in 0 until VisualizerFrame.WAVE_COUNT) {
             val idx = (writeSnapshot + i * step) and (fftSize - 1)
             val s = ringBuffer[idx]
-            val smooth = smoothedWave[i] * 0.45f + s * 0.55f
+            val smooth = smoothedWave[i] * 0.36f + s * 0.64f
             smoothedWave[i] = smooth
-            waveOut[i] = smooth.coerceIn(-1f, 1f)
+            waveOut[i] = (smooth * 1.15f).coerceIn(-1f, 1f)
             sumSq += s * s
         }
         val rms = sqrt(sumSq / VisualizerFrame.WAVE_COUNT).coerceIn(0f, 1.2f)
-        val targetEnergy = (rms * 2.1f).coerceIn(0f, 1f)
+        val targetEnergy = (rms * 2.4f).coerceIn(0f, 1f)
         smoothedEnergy = if (targetEnergy > smoothedEnergy) {
-            smoothedEnergy * 0.45f + targetEnergy * 0.55f
+            smoothedEnergy * 0.32f + targetEnergy * 0.68f
         } else {
-            smoothedEnergy * 0.80f + targetEnergy * 0.20f
+            smoothedEnergy * 0.78f + targetEnergy * 0.22f
         }
 
         // Fast Hann-windowed DFT for frequency bins 1..63
@@ -125,8 +125,8 @@ class AudioSpectrumAnalyzer {
                 re += sample * cRow[n]
                 im -= sample * sRow[n]
             }
-            val mag = sqrt(re * re + im * im) / (fftSize * 0.16f)
-            rawBins[k] = mag.coerceIn(0f, 1.5f)
+            val mag = sqrt(re * re + im * im) / (fftSize * 0.145f)
+            rawBins[k] = mag.coerceIn(0f, 1.6f)
         }
 
         // Map bins musically into 32 display bars (denser resolution in lows/mids, airy highs)
@@ -139,24 +139,25 @@ class AudioSpectrumAnalyzer {
             for (b in binStart..binEnd) {
                 if (rawBins[b] > peak) peak = rawBins[b]
             }
-            // Slight treble lift so high frequencies stay visually lively
-            val tilt = 0.85f + ratio * 0.95f
+            // Slight treble lift so high frequencies stay visually lively alongside bass hits
+            val tilt = 0.88f + ratio * 1.05f
             val target = (peak * tilt).coerceIn(0f, 1f)
             val prev = smoothedBars[i]
             val next = if (target > prev) {
-                prev * 0.35f + target * 0.65f
+                prev * 0.28f + target * 0.72f
             } else {
-                prev * 0.78f + target * 0.22f
+                prev * 0.76f + target * 0.24f
             }
             smoothedBars[i] = next
             barsOut[i] = next
         }
 
-        val bassTarget = ((barsOut[0] + barsOut[1] + barsOut[2] + barsOut[3]) * 0.25f).coerceIn(0f, 1f)
+        val bassTarget = ((barsOut[0] * 0.35f + barsOut[1] * 0.3f + barsOut[2] * 0.2f + barsOut[3] * 0.15f))
+            .coerceIn(0f, 1f)
         smoothedBass = if (bassTarget > smoothedBass) {
-            smoothedBass * 0.35f + bassTarget * 0.65f
+            smoothedBass * 0.26f + bassTarget * 0.74f
         } else {
-            smoothedBass * 0.82f + bassTarget * 0.18f
+            smoothedBass * 0.80f + bassTarget * 0.20f
         }
 
         sequenceCounter++

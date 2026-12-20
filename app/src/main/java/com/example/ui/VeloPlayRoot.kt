@@ -76,7 +76,13 @@ import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.ProAudioBottomSheet
 import com.example.ui.components.QueueBottomSheet
 import com.example.ui.components.SleepTimerSheet
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.height
 import com.example.ui.components.VaultPinDialog
+import com.example.ui.components.VeloAtmosphereBackground
 import com.example.ui.screens.AudioPlayerSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MusicScreen
@@ -128,7 +134,7 @@ fun VeloPlayRoot(
     val volumeHudState by viewModel.volumeHudState.collectAsStateWithLifecycle()
     val playerInstance by viewModel.playerController.playerInstance.collectAsStateWithLifecycle()
 
-    var showSplash by rememberSaveable { mutableStateOf(true) }
+    var showSplash by rememberSaveable { mutableStateOf(!viewModel.hasShownSplash) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepSheet by rememberSaveable { mutableStateOf(false) }
     var showProAudioSheet by rememberSaveable { mutableStateOf(false) }
@@ -137,7 +143,10 @@ fun VeloPlayRoot(
     var vaultDialogSetupMode by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        delay(1100L)
+        if (!viewModel.hasShownSplash) {
+            delay(1000L)
+            viewModel.hasShownSplash = true
+        }
         showSplash = false
     }
 
@@ -195,15 +204,17 @@ fun VeloPlayRoot(
 
     val bottomPaddingForLists = if (showMiniPlayer) 104.dp else 24.dp
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 840.dp
+    VeloAtmosphereBackground {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 840.dp
 
-        Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useRail && !showVideoFullscreen && !inPipMode) {
-                    Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useRail && !showVideoFullscreen && !inPipMode) {
+                        Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
                         AnimatedVisibility(visible = showMiniPlayer) {
                             MiniPlayerBar(
                                 playbackState = playbackState,
@@ -221,9 +232,24 @@ fun VeloPlayRoot(
                                 onDismiss = { viewModel.playerController.stopAndDismiss() },
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.52f),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                ),
+                        )
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 4.dp,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+                            tonalElevation = 8.dp,
                             windowInsets = WindowInsets(0, 0, 0, 0),
                         ) {
                             NavigationBarItem(
@@ -344,6 +370,7 @@ fun VeloPlayRoot(
                             progressMap = progressMap,
                             bottomContentPadding = bottomPaddingForLists,
                             onRequestPermission = {
+                                viewModel.isRequestingPermission = true
                                 permissionLauncher.launch(MediaPermissionHelper.requiredLaunchPermissions())
                             },
                             onOpenFile = { openMediaLauncher.launch(arrayOf("video/*", "audio/*")) },
@@ -389,6 +416,7 @@ fun VeloPlayRoot(
                             visualizerFrame = visualizerFrame,
                             bottomContentPadding = bottomPaddingForLists,
                             onRequestPermission = {
+                                viewModel.isRequestingPermission = true
                                 permissionLauncher.launch(MediaPermissionHelper.requiredLaunchPermissions())
                             },
                             onOpenFile = { openMediaLauncher.launch(arrayOf("audio/*", "video/*")) },
@@ -525,6 +553,7 @@ fun VeloPlayRoot(
                             onToggleLivePill = { viewModel.setLivePillEnabled(it) },
                             onToggleLiveUpdateNotif = { viewModel.setLiveUpdateNotifEnabled(it) },
                             onToggleCustomVolumeHud = { viewModel.setCustomVolumeHudEnabled(it) },
+                            onToggleShowClock = { viewModel.setShowClockInFullscreen(it) },
                             onOpenLiveUpdateSettings = {
                                 val opened = viewModel.openLiveUpdateSettings(context)
                                 if (!opened) {
@@ -587,6 +616,7 @@ fun VeloPlayRoot(
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .padding(top = 6.dp),
         ) {
@@ -688,6 +718,7 @@ fun VeloPlayRoot(
                 visualizerStyle = visualizerStyle,
                 visualizerSensitivity = visualizerSensitivity,
                 visualizerFrame = visualizerFrame,
+                showClockInFullscreen = playbackPrefs.showClockInFullscreen,
                 inPipMode = inPipMode,
                 onBack = { viewModel.playerController.closeVideoSurface() },
                 onPlayAsAudio = {
@@ -756,6 +787,7 @@ fun VeloPlayRoot(
             onToggleMute = { viewModel.toggleCustomVolumeMute(context) },
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .displayCutoutPadding()
                 .statusBarsPadding()
                 .padding(top = 68.dp),
         )
@@ -768,6 +800,7 @@ fun VeloPlayRoot(
         ) {
             BrandSplashScreen()
         }
+    }
     }
 
     pendingPlaylistItem?.let { item ->

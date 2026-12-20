@@ -196,6 +196,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LibraryUiState())
 
+    @Volatile
+    var isRequestingPermission: Boolean = false
+
+    @Volatile
+    var hasShownSplash: Boolean = false
+
     private val _pendingPlaylistItem = MutableStateFlow<MediaItemData?>(null)
     val pendingPlaylistItem: StateFlow<MediaItemData?> = _pendingPlaylistItem.asStateFlow()
 
@@ -213,6 +219,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun onPermissionStatusChanged(granted: Boolean) {
+        isRequestingPermission = false
         _hasPermission.value = granted
         if (granted && _rawVideos.value.isEmpty() && _rawAudio.value.isEmpty()) {
             scanMedia()
@@ -223,10 +230,30 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (_isScanning.value) return
         viewModelScope.launch {
             _isScanning.value = true
-            val videosDeferred = async(Dispatchers.IO) { repo.scanner.scanVideos() }
-            val audioDeferred = async(Dispatchers.IO) { repo.scanner.scanAudio() }
-            _rawVideos.value = videosDeferred.await()
-            _rawAudio.value = audioDeferred.await()
+            val videoAccumulator = ArrayList<MediaItemData>(128)
+            val audioAccumulator = ArrayList<MediaItemData>(128)
+            val videosJob = async(Dispatchers.IO) {
+                runCatching {
+                    repo.scanner.scanVideosChunked(batchSize = 40) { chunk ->
+                        synchronized(videoAccumulator) {
+                            videoAccumulator.addAll(chunk)
+                            _rawVideos.value = videoAccumulator.toList()
+                        }
+                    }
+                }
+            }
+            val audioJob = async(Dispatchers.IO) {
+                runCatching {
+                    repo.scanner.scanAudioChunked(batchSize = 40) { chunk ->
+                        synchronized(audioAccumulator) {
+                            audioAccumulator.addAll(chunk)
+                            _rawAudio.value = audioAccumulator.toList()
+                        }
+                    }
+                }
+            }
+            videosJob.await()
+            audioJob.await()
             _isScanning.value = false
         }
     }
@@ -453,6 +480,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             volumeHudHideJob?.cancel()
             _volumeHudState.update { it.copy(visible = false) }
         }
+    }
+
+    fun setShowClockInFullscreen(enabled: Boolean) {
+        viewModelScope.launch { repo.setShowClockInFullscreen(enabled) }
     }
 
     fun onHardwareVolumeKey(context: Context, delta: Int) {

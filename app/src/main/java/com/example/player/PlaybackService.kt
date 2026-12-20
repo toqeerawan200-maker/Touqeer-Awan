@@ -47,13 +47,13 @@ class PlaybackService : MediaSessionService() {
             .setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
 
-        // Optimized fast-start LoadControl for gapless queue playback and snappy seeking
+        // Optimized LoadControl with extra buffer headroom so 3x/4x speed playback stays smooth
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+                /* minBufferMs = */ 20_000,
+                /* maxBufferMs = */ 60_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000,
             )
             .build()
 
@@ -87,12 +87,14 @@ class PlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                app.container.audioFxEngine.attachToSession(audioSessionId)
+                if (audioSessionId > 0) {
+                    runCatching { app.container.audioFxEngine.attachToSession(audioSessionId) }
+                }
             }
         })
 
-        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            app.container.audioFxEngine.attachToSession(player.audioSessionId)
+        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId > 0) {
+            runCatching { app.container.audioFxEngine.attachToSession(player.audioSessionId) }
         }
 
         val sessionActivityIntent = PendingIntent.getActivity(
@@ -142,15 +144,17 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         val app = application as? VeloPlayApp
-        app?.container?.livePillNotificationManager?.cancel()
-        app?.container?.playerController?.unbindLocalPlayer()
-        app?.container?.audioFxEngine?.release()
-        app?.container?.audioFocusManager?.abandonAnyHeldFocus()
-        runCatching { crossfadePlayer.release() }
-        mediaSession?.run {
-            player.release()
-            release()
-            mediaSession = null
+        runCatching { app?.container?.livePillNotificationManager?.cancel() }
+        runCatching { app?.container?.playerController?.unbindLocalPlayer() }
+        runCatching { app?.container?.audioFxEngine?.release() }
+        runCatching { app?.container?.audioFocusManager?.abandonAnyHeldFocus() }
+        runCatching { if (::crossfadePlayer.isInitialized) crossfadePlayer.release() }
+        runCatching {
+            mediaSession?.run {
+                player.release()
+                release()
+                mediaSession = null
+            }
         }
         super.onDestroy()
     }

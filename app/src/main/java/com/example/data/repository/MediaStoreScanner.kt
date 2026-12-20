@@ -14,8 +14,18 @@ import kotlinx.coroutines.withContext
 
 class MediaStoreScanner(private val context: Context) {
 
-    suspend fun scanVideos(): List<MediaItemData> = withContext(Dispatchers.IO) {
-        val result = mutableListOf<MediaItemData>()
+    suspend fun scanVideos(): List<MediaItemData> {
+        val all = mutableListOf<MediaItemData>()
+        scanVideosChunked { batch -> all.addAll(batch) }
+        return all
+    }
+
+    suspend fun scanVideosChunked(
+        batchSize: Int = 40,
+        onChunk: suspend (List<MediaItemData>) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val safeBatch = batchSize.coerceIn(10, 200)
+        val buffer = ArrayList<MediaItemData>(safeBatch)
         val collection: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -45,7 +55,8 @@ class MediaStoreScanner(private val context: Context) {
 
         runCatching {
             context.contentResolver.query(collection, projection, null, null, sortOrder)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val idCol = cursor.getColumnIndex(MediaStore.Video.Media._ID)
+                if (idCol < 0) return@use
                 val nameCol = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
                 val titleCol = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
                 val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
@@ -63,31 +74,31 @@ class MediaStoreScanner(private val context: Context) {
                 }
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        id,
-                    )
-                    val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
-                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
-                    val title = displayName?.substringBeforeLast(".")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: rawTitle?.takeIf { it.isNotBlank() }
-                        ?: "Video $id"
-                    val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
-                    val folderPath = rawPath.trimEnd('/').ifBlank { "Internal Storage" }
-                    val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
-                    val folderName = bucket?.takeIf { it.isNotBlank() }
-                        ?: folderPath.substringAfterLast('/').ifBlank { "Videos" }
+                    val item = runCatching {
+                        val id = cursor.getLong(idCol)
+                        val contentUri = ContentUris.withAppendedId(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            id,
+                        )
+                        val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                        val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                        val title = displayName?.substringBeforeLast(".")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: rawTitle?.takeIf { it.isNotBlank() }
+                            ?: "Video $id"
+                        val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
+                        val folderPath = rawPath.trimEnd('/').ifBlank { "Internal Storage" }
+                        val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                        val folderName = bucket?.takeIf { it.isNotBlank() }
+                            ?: folderPath.substringAfterLast('/').ifBlank { "Videos" }
 
-                    val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
-                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                    val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
-                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/mp4" else "video/mp4"
-                    val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
-                    val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                        val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/mp4" else "video/mp4"
+                        val width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0
+                        val height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0
 
-                    result.add(
                         MediaItemData(
                             id = id,
                             uri = contentUri.toString(),
@@ -102,16 +113,34 @@ class MediaStoreScanner(private val context: Context) {
                             dateAddedSec = dateAdded,
                             width = width,
                             height = height,
-                        ),
-                    )
+                        )
+                    }.getOrNull() ?: continue
+
+                    buffer.add(item)
+                    if (buffer.size >= safeBatch) {
+                        onChunk(buffer.toList())
+                        buffer.clear()
+                    }
                 }
             }
         }
-        result
+        if (buffer.isNotEmpty()) {
+            onChunk(buffer.toList())
+        }
     }
 
-    suspend fun scanAudio(): List<MediaItemData> = withContext(Dispatchers.IO) {
-        val result = mutableListOf<MediaItemData>()
+    suspend fun scanAudio(): List<MediaItemData> {
+        val all = mutableListOf<MediaItemData>()
+        scanAudioChunked { batch -> all.addAll(batch) }
+        return all
+    }
+
+    suspend fun scanAudioChunked(
+        batchSize: Int = 40,
+        onChunk: suspend (List<MediaItemData>) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val safeBatch = batchSize.coerceIn(10, 200)
+        val buffer = ArrayList<MediaItemData>(safeBatch)
         val collection: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -142,7 +171,8 @@ class MediaStoreScanner(private val context: Context) {
 
         runCatching {
             context.contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+                if (idCol < 0) return@use
                 val nameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
                 val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
                 val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
@@ -160,38 +190,38 @@ class MediaStoreScanner(private val context: Context) {
                 }
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        id,
-                    )
-                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
-                    val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
-                    val title = rawTitle?.takeIf { it.isNotBlank() && it != "<unknown>" }
-                        ?: displayName?.substringBeforeLast(".")?.takeIf { it.isNotBlank() }
-                        ?: "Track $id"
-                    val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
-                    val artist = rawArtist?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown Artist"
-                    val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol) else 0L
-                    val albumArtUri = if (albumId > 0L) {
-                        ContentUris.withAppendedId(
-                            Uri.parse("content://media/external/audio/albumart"),
-                            albumId,
-                        ).toString()
-                    } else null
+                    val item = runCatching {
+                        val id = cursor.getLong(idCol)
+                        val contentUri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            id,
+                        )
+                        val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                        val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
+                        val title = rawTitle?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                            ?: displayName?.substringBeforeLast(".")?.takeIf { it.isNotBlank() }
+                            ?: "Track $id"
+                        val rawArtist = if (artistCol >= 0) cursor.getString(artistCol) else null
+                        val artist = rawArtist?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown Artist"
+                        val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L
+                        val albumArtUri = if (albumId > 0L) {
+                            ContentUris.withAppendedId(
+                                Uri.parse("content://media/external/audio/albumart"),
+                                albumId,
+                            ).toString()
+                        } else null
 
-                    val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
-                    val folderPath = rawPath.trimEnd('/').ifBlank { "Music" }
-                    val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
-                    val folderName = bucket?.takeIf { it.isNotBlank() }
-                        ?: folderPath.substringAfterLast('/').ifBlank { "Music" }
+                        val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
+                        val folderPath = rawPath.trimEnd('/').ifBlank { "Music" }
+                        val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                        val folderName = bucket?.takeIf { it.isNotBlank() }
+                            ?: folderPath.substringAfterLast('/').ifBlank { "Music" }
 
-                    val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
-                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                    val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
-                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "audio/mpeg" else "audio/mpeg"
+                        val duration = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                        val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "audio/mpeg" else "audio/mpeg"
 
-                    result.add(
                         MediaItemData(
                             id = id,
                             uri = contentUri.toString(),
@@ -206,12 +236,20 @@ class MediaStoreScanner(private val context: Context) {
                             dateAddedSec = dateAdded,
                             albumId = albumId,
                             albumArtUri = albumArtUri,
-                        ),
-                    )
+                        )
+                    }.getOrNull() ?: continue
+
+                    buffer.add(item)
+                    if (buffer.size >= safeBatch) {
+                        onChunk(buffer.toList())
+                        buffer.clear()
+                    }
                 }
             }
         }
-        result
+        if (buffer.isNotEmpty()) {
+            onChunk(buffer.toList())
+        }
     }
 
     fun groupByFolder(items: List<MediaItemData>, kind: MediaKind): List<MediaFolder> {
@@ -244,8 +282,8 @@ class MediaStoreScanner(private val context: Context) {
     }
 
     fun buildExternalMediaItem(uri: Uri, forceKind: MediaKind? = null): MediaItemData {
-        val name = resolveDocumentDisplayName(uri)
-        val mime = context.contentResolver.getType(uri)
+        val name = runCatching { resolveDocumentDisplayName(uri) }.getOrDefault("Media File")
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
             ?: when (name.substringAfterLast('.', "").lowercase()) {
                 "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus" -> "audio/*"
                 "m3u8" -> "application/x-mpegURL"

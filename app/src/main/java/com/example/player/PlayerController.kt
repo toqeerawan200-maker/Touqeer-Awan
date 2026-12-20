@@ -581,18 +581,22 @@ class PlayerController(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 4.0f)
-        val currentPitch = _uiState.value.pitch
-        _uiState.update { it.copy(playbackSpeed = clamped) }
-        withPlayer { player -> player.playbackParameters = PlaybackParameters(clamped, currentPitch) }
+        val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.25f, 4.0f) else 1.0f
+        val safePitch = _uiState.value.pitch.takeIf { it.isFinite() }?.coerceIn(0.5f, 2.0f) ?: 1.0f
+        _uiState.update { it.copy(playbackSpeed = safeSpeed) }
+        withPlayer { player ->
+            runCatching { player.playbackParameters = PlaybackParameters(safeSpeed, safePitch) }
+        }
     }
 
     fun setPitch(pitch: Float) {
-        val clamped = pitch.coerceIn(0.5f, 2.0f)
-        val currentSpeed = _uiState.value.playbackSpeed
-        _uiState.update { it.copy(pitch = clamped) }
-        withPlayer { player -> player.playbackParameters = PlaybackParameters(currentSpeed, clamped) }
-        scope.launch { repository.setDefaultPitch(clamped) }
+        val safePitch = if (pitch.isFinite()) pitch.coerceIn(0.5f, 2.0f) else 1.0f
+        val safeSpeed = _uiState.value.playbackSpeed.takeIf { it.isFinite() }?.coerceIn(0.25f, 4.0f) ?: 1.0f
+        _uiState.update { it.copy(pitch = safePitch) }
+        withPlayer { player ->
+            runCatching { player.playbackParameters = PlaybackParameters(safeSpeed, safePitch) }
+        }
+        scope.launch { repository.setDefaultPitch(safePitch) }
     }
 
     fun setSkipSilence(enabled: Boolean) {

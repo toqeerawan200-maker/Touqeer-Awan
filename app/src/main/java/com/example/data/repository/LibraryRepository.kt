@@ -214,6 +214,7 @@ class LibraryRepository(
     suspend fun setLivePillEnabled(enabled: Boolean) = settings.setLivePillEnabled(enabled)
     suspend fun setLiveUpdateNotifEnabled(enabled: Boolean) = settings.setLiveUpdateNotifEnabled(enabled)
     suspend fun setCustomVolumeHudEnabled(enabled: Boolean) = settings.setCustomVolumeHudEnabled(enabled)
+    suspend fun setShowClockInFullscreen(enabled: Boolean) = settings.setShowClockInFullscreen(enabled)
     suspend fun setVaultBiometricEnabled(enabled: Boolean) = settings.setVaultBiometricEnabled(enabled)
     suspend fun setVaultPin(pin: String) = settings.setVaultPin(pin)
     suspend fun verifyVaultPin(pin: String): Boolean = settings.verifyVaultPin(pin)

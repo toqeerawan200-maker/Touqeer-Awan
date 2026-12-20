@@ -110,6 +110,7 @@ fun SettingsScreen(
     onToggleLivePill: (Boolean) -> Unit,
     onToggleLiveUpdateNotif: (Boolean) -> Unit,
     onToggleCustomVolumeHud: (Boolean) -> Unit,
+    onToggleShowClock: (Boolean) -> Unit,
     onOpenLiveUpdateSettings: () -> Unit,
     onSubtitleSizeChange: (Float) -> Unit,
     onSubtitleOpacityChange: (Float) -> Unit,
@@ -351,6 +352,35 @@ fun SettingsScreen(
                             checked = playbackPrefs.customVolumeHudEnabled,
                             onCheckedChange = onToggleCustomVolumeHud,
                             modifier = Modifier.testTag("switch_custom_volume_hud"),
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // Show Clock in Fullscreen Video
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Show clock in fullscreen", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (playbackPrefs.showClockInFullscreen) {
+                                    "Displays current time subtly in fullscreen video • فل سکرین میں گھڑی آن"
+                                } else {
+                                    "Pure distraction-free immersive video"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (playbackPrefs.showClockInFullscreen) {
+                                    MaterialTheme.colorScheme.primary
+                                } else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = playbackPrefs.showClockInFullscreen,
+                            onCheckedChange = onToggleShowClock,
+                            modifier = Modifier.testTag("switch_show_clock_fullscreen"),
                         )
                     }
                 }

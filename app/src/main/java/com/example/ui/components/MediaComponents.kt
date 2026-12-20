@@ -131,7 +131,17 @@ fun MediaThumbnail(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    ),
+                ),
+                shape = RoundedCornerShape(cornerRadius),
+            ),
     ) {
         AsyncImage(
             model = request,
@@ -182,14 +192,21 @@ fun MediaThumbnail(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.25f)),
+                    .height(3.5.dp)
+                    .background(Color.Black.copy(alpha = 0.45f)),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                        .height(3.dp)
-                        .background(MaterialTheme.colorScheme.primary),
+                        .height(3.5.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary,
+                                ),
+                            ),
+                        ),
                 )
             }
         }
@@ -211,12 +228,25 @@ fun VideoListRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Row(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onPlay),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isFavorite) MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        ),
+        shadowElevation = 2.dp,
+    ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MediaThumbnail(
@@ -317,6 +347,7 @@ fun VideoListRow(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -329,11 +360,21 @@ fun VideoGridCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onPlay),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
-        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f),
+                ),
+            ),
+        ),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp,
     ) {
         Column {
             MediaThumbnail(
@@ -379,16 +420,28 @@ fun AudioTrackRow(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Row(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                else Color.Transparent,
-            )
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 3.5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onPlay),
+        color = if (isCurrent) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.80f)
+        },
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.58f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f),
+        ),
+    ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(52.dp)) {
@@ -477,6 +530,7 @@ fun AudioTrackRow(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -501,15 +555,20 @@ fun FolderRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(15.dp))
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.secondaryContainer,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
                             ),
                         ),
+                    )
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                        RoundedCornerShape(15.dp),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -517,7 +576,7 @@ fun FolderRow(
                     imageVector = if (folder.kind == MediaKind.VIDEO) Icons.Rounded.Folder else Icons.Rounded.Audiotrack,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(27.dp),
                 )
             }
             Spacer(Modifier.width(14.dp))

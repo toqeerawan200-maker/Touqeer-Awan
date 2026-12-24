@@ -6,12 +6,21 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.AppContainer
+import com.example.BuildConfig
+import com.example.VeloPlayApp
 import com.example.data.local.PlaybackProgressEntity
+import com.example.data.model.AppLogoOption
 import com.example.data.model.AudioTapMode
+import com.example.data.model.DecoderMode
 import com.example.data.model.EqualizerPreset
 import com.example.data.model.EqualizerPresets
 import com.example.data.model.EqualizerUiState
+import com.example.data.model.HudStyle
 import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
@@ -23,8 +32,16 @@ import com.example.data.model.SortOption
 import com.example.data.model.SubtitleSettings
 import com.example.data.model.ThemeMode
 import com.example.data.model.VisualizerStyle
+import com.example.player.AudioConversionResult
+import com.example.player.DiagnosticsHelper
+import com.example.player.DiagnosticsSnapshot
 import com.example.player.PlaybackUiState
+import com.example.player.UpdateCheckResult
+import com.example.player.UpdateChecker
+import com.example.player.VideoToAudioConverter
 import com.example.player.VisualizerFrame
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -67,6 +84,20 @@ data class CustomVolumeHudState(
     val maxSystemVolume: Int = 15,
     val isMuted: Boolean = false,
 )
+
+sealed interface ConversionUiState {
+    data object Idle : ConversionUiState
+    data class Converting(val sourceTitle: String, val progress: Float) : ConversionUiState
+    data class Success(val sourceTitle: String, val result: AudioConversionResult) : ConversionUiState
+    data class Error(val sourceTitle: String, val message: String) : ConversionUiState
+}
+
+sealed interface SelfTestState {
+    data object Idle : SelfTestState
+    data class Running(val trackTitle: String) : SelfTestState
+    data class Success(val message: String) : SelfTestState
+    data class Error(val message: String) : SelfTestState
+}
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -138,8 +169,31 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val vaultBiometricEnabled: StateFlow<Boolean> = repo.vaultBiometricEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
-    val equalizerState: StateFlow<EqualizerUiState> = repo.equalizerState
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), EqualizerUiState())
+    val safeModeEnabled: StateFlow<Boolean> = repo.safeModeEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    private val _liveEqualizerState = MutableStateFlow(EqualizerUiState())
+    val equalizerState: StateFlow<EqualizerUiState> = _liveEqualizerState.asStateFlow()
+    private var eqPersistJob: Job? = null
+    @Volatile
+    private var lastLocalEqMutationMs: Long = 0L
+
+    private val _updateState = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
+    val updateState: StateFlow<UpdateCheckResult> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    private val _conversionState = MutableStateFlow<ConversionUiState>(ConversionUiState.Idle)
+    val conversionState: StateFlow<ConversionUiState> = _conversionState.asStateFlow()
+    private var conversionJob: Job? = null
+
+    private val _selfTestState = MutableStateFlow<SelfTestState>(SelfTestState.Idle)
+    val selfTestState: StateFlow<SelfTestState> = _selfTestState.asStateFlow()
+    private var selfTestJob: Job? = null
+    private var scanJob: Job? = null
+
+    private var autoUpdateChecked = false
 
     val favorites: StateFlow<List<MediaItemData>> = repo.favorites
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -208,8 +262,42 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     init {
         playerController.connect()
         viewModelScope.launch {
+            runCatching {
+                val crashTs = VeloPlayApp.lastCrashTimestampMs(container.appContext)
+                val lastGoodTs = repo.getLastSuccessfulPlaybackMs()
+                if (crashTs > 0L && crashTs > lastGoodTs) {
+                    applySafeModeEnabled()
+                }
+            }
+        }
+        viewModelScope.launch {
             repo.visualizerEnabled.collect { enabled ->
                 container.audioFxEngine.setVisualizerEnabled(enabled)
+            }
+        }
+        viewModelScope.launch {
+            repo.equalizerState.collect { persisted ->
+                // Ignore stale disk emissions right after a user drag/tap so sliders stay instant
+                if (System.currentTimeMillis() - lastLocalEqMutationMs > 600L) {
+                    _liveEqualizerState.value = persisted
+                    container.audioFxEngine.applyState(persisted)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repo.playbackPreferences.collect { prefs ->
+                if (!autoUpdateChecked && prefs.autoCheckUpdates && prefs.updateManifestUrl.isNotBlank()) {
+                    autoUpdateChecked = true
+                    val res = UpdateChecker.check(
+                        manifestUrl = prefs.updateManifestUrl,
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                    )
+                    _updateState.value = res
+                    if (res is UpdateCheckResult.UpdateAvailable) {
+                        _showUpdateDialog.value = true
+                    }
+                }
             }
         }
     }
@@ -226,36 +314,53 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun scanMedia() {
-        if (_isScanning.value) return
-        viewModelScope.launch {
+    fun scanMedia(forceIncludeHiddenOverride: Boolean? = null) {
+        if (forceIncludeHiddenOverride == null && _isScanning.value) return
+        scanJob?.cancel()
+        val includeHidden = forceIncludeHiddenOverride ?: playbackPreferences.value.showHiddenFiles
+        scanJob = viewModelScope.launch {
             _isScanning.value = true
-            val videoAccumulator = ArrayList<MediaItemData>(128)
-            val audioAccumulator = ArrayList<MediaItemData>(128)
-            val videosJob = async(Dispatchers.IO) {
-                runCatching {
-                    repo.scanner.scanVideosChunked(batchSize = 40) { chunk ->
-                        synchronized(videoAccumulator) {
-                            videoAccumulator.addAll(chunk)
-                            _rawVideos.value = videoAccumulator.toList()
-                        }
-                    }
+            try {
+                val videoAccumulator = ArrayList<MediaItemData>(128)
+                val audioAccumulator = ArrayList<MediaItemData>(128)
+                if (forceIncludeHiddenOverride != null) {
+                    _rawVideos.value = emptyList()
+                    _rawAudio.value = emptyList()
                 }
-            }
-            val audioJob = async(Dispatchers.IO) {
-                runCatching {
-                    repo.scanner.scanAudioChunked(batchSize = 40) { chunk ->
-                        synchronized(audioAccumulator) {
-                            audioAccumulator.addAll(chunk)
-                            _rawAudio.value = audioAccumulator.toList()
+                val videosJob = async(Dispatchers.IO) {
+                    runCatching {
+                        repo.scanner.scanVideosChunked(batchSize = 40, includeHiddenFiles = includeHidden) { chunk ->
+                            synchronized(videoAccumulator) {
+                                videoAccumulator.addAll(chunk)
+                                _rawVideos.value = videoAccumulator.toList()
+                            }
                         }
-                    }
+                    }.onFailure { err -> if (err is CancellationException) throw err }
                 }
+                val audioJob = async(Dispatchers.IO) {
+                    runCatching {
+                        repo.scanner.scanAudioChunked(batchSize = 40, includeHiddenFiles = includeHidden) { chunk ->
+                            synchronized(audioAccumulator) {
+                                audioAccumulator.addAll(chunk)
+                                _rawAudio.value = audioAccumulator.toList()
+                            }
+                        }
+                    }.onFailure { err -> if (err is CancellationException) throw err }
+                }
+                videosJob.await()
+                audioJob.await()
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isScanning.value = false
             }
-            videosJob.await()
-            audioJob.await()
-            _isScanning.value = false
         }
+    }
+
+    fun cancelScan() {
+        scanJob?.cancel()
+        scanJob = null
+        _isScanning.value = false
     }
 
     fun updateSearchQuery(query: String) {
@@ -486,6 +591,106 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { repo.setShowClockInFullscreen(enabled) }
     }
 
+    fun setShowHiddenFiles(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setShowHiddenFiles(enabled)
+            if (_hasPermission.value) {
+                scanMedia(forceIncludeHiddenOverride = enabled)
+            }
+        }
+    }
+
+    fun setDecoderMode(mode: DecoderMode) {
+        viewModelScope.launch { repo.setDecoderMode(mode) }
+    }
+
+    fun cycleDecoderMode() {
+        val next = when (playbackPreferences.value.decoderMode) {
+            DecoderMode.AUTO -> DecoderMode.SOFTWARE
+            DecoderMode.SOFTWARE -> DecoderMode.HARDWARE
+            DecoderMode.HARDWARE -> DecoderMode.AUTO
+        }
+        setDecoderMode(next)
+    }
+
+    fun setHudStyle(style: HudStyle) {
+        viewModelScope.launch { repo.setHudStyle(style) }
+    }
+
+    fun setAppLogoOption(option: AppLogoOption) {
+        viewModelScope.launch { repo.setAppLogoOption(option) }
+    }
+
+    fun setAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch { repo.setAutoCheckUpdates(enabled) }
+    }
+
+    fun setUpdateManifestUrl(url: String) {
+        viewModelScope.launch {
+            repo.setUpdateManifestUrl(url.trim())
+            autoUpdateChecked = false
+        }
+    }
+
+    fun checkForUpdates(urlOverride: String? = null) {
+        val targetUrl = (urlOverride ?: playbackPreferences.value.updateManifestUrl).trim()
+        viewModelScope.launch {
+            _updateState.value = UpdateCheckResult.Checking
+            val result = UpdateChecker.check(
+                manifestUrl = targetUrl,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME,
+            )
+            _updateState.value = result
+            if (result is UpdateCheckResult.UpdateAvailable) {
+                _showUpdateDialog.value = true
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun startVideoToAudioConversion(context: Context, item: MediaItemData) {
+        conversionJob?.cancel()
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return
+        _conversionState.value = ConversionUiState.Converting(item.title, 0f)
+        conversionJob = viewModelScope.launch {
+            try {
+                val res = VideoToAudioConverter.extractAudio(
+                    context = context.applicationContext,
+                    sourceUri = uri,
+                    baseTitle = item.title,
+                    onProgress = { frac ->
+                        _conversionState.value = ConversionUiState.Converting(item.title, frac)
+                    },
+                )
+                res.onSuccess { audioResult ->
+                    _conversionState.value = ConversionUiState.Success(item.title, audioResult)
+                    if (_hasPermission.value) scanMedia()
+                }.onFailure { err ->
+                    _conversionState.value = ConversionUiState.Error(
+                        item.title,
+                        err.localizedMessage ?: "Extraction failed.",
+                    )
+                }
+            } catch (_: CancellationException) {
+                _conversionState.value = ConversionUiState.Idle
+            }
+        }
+    }
+
+    fun cancelConversion() {
+        conversionJob?.cancel()
+        conversionJob = null
+        _conversionState.value = ConversionUiState.Idle
+    }
+
+    fun resetConversionState() {
+        _conversionState.value = ConversionUiState.Idle
+    }
+
     fun onHardwareVolumeKey(context: Context, delta: Int) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
@@ -565,14 +770,151 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun audioFocusStatusLabel(): String = container.audioFocusManager.statusLabel()
 
-    fun setEqualizerEnabled(enabled: Boolean) {
-        val next = equalizerState.value.copy(enabled = enabled)
+    fun setSafeMode(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                applySafeModeEnabled()
+            } else {
+                turnFeaturesBackOnInternal()
+            }
+        }
+    }
+
+    fun turnFeaturesBackOn() {
+        viewModelScope.launch {
+            turnFeaturesBackOnInternal()
+        }
+    }
+
+    private suspend fun applySafeModeEnabled() {
+        repo.enableSafeModeAndDisableHeavyFeatures()
+        container.audioFxEngine.setVisualizerEnabled(false)
+        container.livePillNotificationManager.cancel()
+        val currentEq = _liveEqualizerState.value
+        val safeEq = currentEq.copy(
+            voiceClarity = false,
+            nightMode = false,
+            volumeBoostPercent = currentEq.volumeBoostPercent.coerceAtMost(100),
+        )
+        lastLocalEqMutationMs = System.currentTimeMillis()
+        _liveEqualizerState.value = safeEq
+        runCatching { container.audioFxEngine.applyState(safeEq) }
+    }
+
+    private suspend fun turnFeaturesBackOnInternal() {
+        VeloPlayApp.clearLastCrash(container.appContext)
+        repo.disableSafeModeAndRestoreDefaults(System.currentTimeMillis())
+        container.audioFxEngine.setVisualizerEnabled(true)
+    }
+
+    fun collectDiagnostics(context: Context): DiagnosticsSnapshot {
+        val currentLib = libraryState.value
+        return DiagnosticsHelper.collectSnapshot(
+            context = context,
+            videoCount = currentLib.videos.size,
+            audioCount = currentLib.audioTracks.size,
+            safeModeEnabled = safeModeEnabled.value,
+            canPostPromotedNotifications = canPostPromotedLiveUpdates(),
+        )
+    }
+
+    fun runPlaybackSelfTest(context: Context) {
+        selfTestJob?.cancel()
+        val target = _rawAudio.value.firstOrNull() ?: libraryState.value.audioTracks.firstOrNull()
+        if (target == null) {
+            _selfTestState.value = SelfTestState.Error("No audio items found in library to test.")
+            return
+        }
+        _selfTestState.value = SelfTestState.Running(target.title)
+        selfTestJob = viewModelScope.launch(Dispatchers.Main) {
+            var testPlayer: ExoPlayer? = null
+            try {
+                val uri = Uri.parse(target.uri)
+                val player = ExoPlayer.Builder(context.applicationContext).build()
+                testPlayer = player
+                val outcome = CompletableDeferred<Throwable?>()
+                player.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (!outcome.isCompleted) outcome.complete(error)
+                    }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY && !outcome.isCompleted) {
+                            outcome.complete(null)
+                        }
+                    }
+                })
+                player.setMediaItem(MediaItem.fromUri(uri))
+                player.prepare()
+                player.playWhenReady = true
+
+                // Wait up to 3 seconds for playback start / error, then keep playing briefly to verify audio pipeline
+                val startTime = System.currentTimeMillis()
+                while (!outcome.isCompleted && System.currentTimeMillis() - startTime < 3_000L) {
+                    delay(100L)
+                }
+                val err = if (outcome.isCompleted) outcome.await() else null
+                if (err != null) {
+                    _selfTestState.value = SelfTestState.Error(
+                        "Failed on \"${target.title}\": ${err.javaClass.simpleName}: ${err.localizedMessage ?: err.message ?: "unknown"}",
+                    )
+                } else {
+                    val remaining = (3_000L - (System.currentTimeMillis() - startTime)).coerceAtLeast(0L)
+                    if (remaining > 0L) delay(remaining)
+                    if (outcome.isCompleted) {
+                        val lateErr = outcome.await()
+                        if (lateErr != null) {
+                            _selfTestState.value = SelfTestState.Error(
+                                "Failed on \"${target.title}\": ${lateErr.javaClass.simpleName}: ${lateErr.localizedMessage ?: lateErr.message ?: "unknown"}",
+                            )
+                            return@launch
+                        }
+                    }
+                    _selfTestState.value = SelfTestState.Success(
+                        "Passed: \"${target.title}\" played cleanly for 3 seconds (Media3 OK).",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _selfTestState.value = SelfTestState.Error(
+                    "Exception on \"${target.title}\": ${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "unknown"}",
+                )
+            } finally {
+                runCatching { testPlayer?.stop() }
+                runCatching { testPlayer?.release() }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        scanJob?.cancel()
+        selfTestJob?.cancel()
+        conversionJob?.cancel()
+        eqPersistJob?.cancel()
+        super.onCleared()
+    }
+
+    private fun commitEqualizerState(next: EqualizerUiState, immediatePersist: Boolean = false) {
+        lastLocalEqMutationMs = System.currentTimeMillis()
+        _liveEqualizerState.value = next
         container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        eqPersistJob?.cancel()
+        if (immediatePersist) {
+            eqPersistJob = viewModelScope.launch(Dispatchers.IO) { repo.saveEqualizer(next) }
+        } else {
+            eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
+                delay(220L)
+                repo.saveEqualizer(next)
+            }
+        }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        commitEqualizerState(_liveEqualizerState.value.copy(enabled = enabled), immediatePersist = true)
     }
 
     fun selectEqualizerPreset(preset: EqualizerPreset) {
-        val next = equalizerState.value.copy(
+        val next = _liveEqualizerState.value.copy(
             enabled = true,
             presetName = preset.name,
             bandLevelsDb = preset.levelsDb,
@@ -581,65 +923,48 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             preampDb = preset.preampDb,
             reverbPreset = preset.reverbPreset,
         )
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(next, immediatePersist = true)
     }
 
     fun updateEqualizerBand(bandIndex: Int, dbValue: Float) {
-        val current = equalizerState.value
+        val current = _liveEqualizerState.value
         val updatedBands = current.bandLevelsDb.toMutableList().apply {
             if (bandIndex in indices) set(bandIndex, dbValue.coerceIn(-15f, 15f))
         }
-        val next = current.copy(enabled = true, presetName = "Custom", bandLevelsDb = updatedBands)
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(current.copy(enabled = true, presetName = "Custom", bandLevelsDb = updatedBands))
     }
 
     fun updateBassBoost(strength: Int) {
-        val current = equalizerState.value
-        val next = current.copy(enabled = true, presetName = "Custom", bassBoost = strength.coerceIn(0, 1000))
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        val current = _liveEqualizerState.value
+        commitEqualizerState(current.copy(enabled = true, presetName = "Custom", bassBoost = strength.coerceIn(0, 1000)))
     }
 
     fun updateVirtualizer(strength: Int) {
-        val current = equalizerState.value
-        val next = current.copy(enabled = true, presetName = "Custom", virtualizer = strength.coerceIn(0, 1000))
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        val current = _liveEqualizerState.value
+        commitEqualizerState(current.copy(enabled = true, presetName = "Custom", virtualizer = strength.coerceIn(0, 1000)))
     }
 
     fun updatePreampDb(db: Float) {
-        val current = equalizerState.value
-        val next = current.copy(enabled = true, presetName = "Custom", preampDb = db.coerceIn(-12f, 12f))
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        val current = _liveEqualizerState.value
+        commitEqualizerState(current.copy(enabled = true, presetName = "Custom", preampDb = db.coerceIn(-12f, 12f)))
     }
 
     fun updateReverbPreset(preset: ReverbPreset) {
-        val current = equalizerState.value
-        val next = current.copy(enabled = true, reverbPreset = preset)
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        val current = _liveEqualizerState.value
+        commitEqualizerState(current.copy(enabled = true, reverbPreset = preset), immediatePersist = true)
     }
 
     fun toggleVoiceClarity(enabled: Boolean) {
-        val next = equalizerState.value.copy(voiceClarity = enabled)
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(_liveEqualizerState.value.copy(voiceClarity = enabled), immediatePersist = true)
     }
 
     fun toggleNightMode(enabled: Boolean) {
-        val next = equalizerState.value.copy(nightMode = enabled)
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(_liveEqualizerState.value.copy(nightMode = enabled), immediatePersist = true)
     }
 
     fun setVolumeBoostPercent(percent: Int) {
         val clamped = percent.coerceIn(0, 300)
-        val next = equalizerState.value.copy(volumeBoostPercent = clamped)
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(_liveEqualizerState.value.copy(volumeBoostPercent = clamped))
     }
 
     fun resetEqualizer() {
@@ -649,8 +974,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             bandLevelsDb = List(EqualizerPresets.BandCount) { 0f },
             volumeBoostPercent = 100,
         )
-        container.audioFxEngine.applyState(next)
-        viewModelScope.launch { repo.saveEqualizer(next) }
+        commitEqualizerState(next, immediatePersist = true)
     }
 
     private fun applyFilterAndSort(

@@ -10,18 +10,21 @@ import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 class MediaStoreScanner(private val context: Context) {
 
-    suspend fun scanVideos(): List<MediaItemData> {
+    suspend fun scanVideos(includeHiddenFiles: Boolean = false): List<MediaItemData> {
         val all = mutableListOf<MediaItemData>()
-        scanVideosChunked { batch -> all.addAll(batch) }
+        scanVideosChunked(includeHiddenFiles = includeHiddenFiles) { batch -> all.addAll(batch) }
         return all
     }
 
     suspend fun scanVideosChunked(
         batchSize: Int = 40,
+        includeHiddenFiles: Boolean = false,
         onChunk: suspend (List<MediaItemData>) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val safeBatch = batchSize.coerceIn(10, 200)
@@ -74,12 +77,16 @@ class MediaStoreScanner(private val context: Context) {
                 }
 
                 while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
                     val item = runCatching {
                         val id = cursor.getLong(idCol)
+                        if (id <= 0L) return@runCatching null
                         val contentUri = ContentUris.withAppendedId(
                             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                             id,
                         )
+                        val uriString = contentUri.toString()
+                        if (uriString.isBlank()) return@runCatching null
                         val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
                         val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
                         val title = displayName?.substringBeforeLast(".")
@@ -87,6 +94,9 @@ class MediaStoreScanner(private val context: Context) {
                             ?: rawTitle?.takeIf { it.isNotBlank() }
                             ?: "Video $id"
                         val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
+                        if (!includeHiddenFiles && isHiddenMediaEntry(displayName, rawTitle, rawPath)) {
+                            return@runCatching null
+                        }
                         val folderPath = rawPath.trimEnd('/').ifBlank { "Internal Storage" }
                         val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
                         val folderName = bucket?.takeIf { it.isNotBlank() }
@@ -101,7 +111,7 @@ class MediaStoreScanner(private val context: Context) {
 
                         MediaItemData(
                             id = id,
-                            uri = contentUri.toString(),
+                            uri = uriString,
                             title = title,
                             artistOrFolder = folderName,
                             folderName = folderName,
@@ -123,20 +133,24 @@ class MediaStoreScanner(private val context: Context) {
                     }
                 }
             }
+        }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
         }
         if (buffer.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             onChunk(buffer.toList())
         }
     }
 
-    suspend fun scanAudio(): List<MediaItemData> {
+    suspend fun scanAudio(includeHiddenFiles: Boolean = false): List<MediaItemData> {
         val all = mutableListOf<MediaItemData>()
-        scanAudioChunked { batch -> all.addAll(batch) }
+        scanAudioChunked(includeHiddenFiles = includeHiddenFiles) { batch -> all.addAll(batch) }
         return all
     }
 
     suspend fun scanAudioChunked(
         batchSize: Int = 40,
+        includeHiddenFiles: Boolean = false,
         onChunk: suspend (List<MediaItemData>) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val safeBatch = batchSize.coerceIn(10, 200)
@@ -190,12 +204,16 @@ class MediaStoreScanner(private val context: Context) {
                 }
 
                 while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
                     val item = runCatching {
                         val id = cursor.getLong(idCol)
+                        if (id <= 0L) return@runCatching null
                         val contentUri = ContentUris.withAppendedId(
                             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                             id,
                         )
+                        val uriString = contentUri.toString()
+                        if (uriString.isBlank()) return@runCatching null
                         val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
                         val displayName = if (nameCol >= 0) cursor.getString(nameCol) else null
                         val title = rawTitle?.takeIf { it.isNotBlank() && it != "<unknown>" }
@@ -205,13 +223,18 @@ class MediaStoreScanner(private val context: Context) {
                         val artist = rawArtist?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown Artist"
                         val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol).coerceAtLeast(0L) else 0L
                         val albumArtUri = if (albumId > 0L) {
-                            ContentUris.withAppendedId(
-                                Uri.parse("content://media/external/audio/albumart"),
-                                albumId,
-                            ).toString()
+                            runCatching {
+                                ContentUris.withAppendedId(
+                                    Uri.parse("content://media/external/audio/albumart"),
+                                    albumId,
+                                ).toString()
+                            }.getOrNull()
                         } else null
 
                         val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
+                        if (!includeHiddenFiles && isHiddenMediaEntry(displayName, rawTitle, rawPath)) {
+                            return@runCatching null
+                        }
                         val folderPath = rawPath.trimEnd('/').ifBlank { "Music" }
                         val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
                         val folderName = bucket?.takeIf { it.isNotBlank() }
@@ -224,7 +247,7 @@ class MediaStoreScanner(private val context: Context) {
 
                         MediaItemData(
                             id = id,
-                            uri = contentUri.toString(),
+                            uri = uriString,
                             title = title,
                             artistOrFolder = artist,
                             folderName = folderName,
@@ -246,10 +269,20 @@ class MediaStoreScanner(private val context: Context) {
                     }
                 }
             }
+        }.onFailure { err ->
+            if (err is kotlinx.coroutines.CancellationException) throw err
         }
         if (buffer.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             onChunk(buffer.toList())
         }
+    }
+
+    private fun isHiddenMediaEntry(displayName: String?, title: String?, rawPath: String): Boolean {
+        if (displayName?.startsWith(".") == true) return true
+        if (title?.startsWith(".") == true) return true
+        if (rawPath.startsWith(".") || rawPath.contains("/.")) return true
+        return false
     }
 
     fun groupByFolder(items: List<MediaItemData>, kind: MediaKind): List<MediaFolder> {

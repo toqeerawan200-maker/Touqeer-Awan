@@ -37,10 +37,21 @@ object SubtitleSyncHelper {
         if (!isVtt && !isSrt) return@withContext sourceUri
 
         runCatching {
-            val raw = context.contentResolver.openInputStream(sourceUri)
-                ?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() }
-                ?: return@withContext sourceUri
+            val bytes = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                val maxBytes = 4 * 1024 * 1024
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return@withContext sourceUri
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            } ?: return@withContext sourceUri
+            val raw = String(bytes, Charsets.UTF_8)
 
             val shifted = if (isVtt) shiftVtt(raw, delayMs) else shiftSrt(raw, delayMs)
             val cacheDir = File(context.cacheDir, "subtitles").apply { mkdirs() }
@@ -73,7 +84,10 @@ object SubtitleSyncHelper {
     }
 
     private fun toMs(h: String, m: String, s: String, ms: String): Long {
-        return h.toLong() * 3_600_000L + m.toLong() * 60_000L + s.toLong() * 1_000L + ms.toLong()
+        return (h.toLongOrNull() ?: 0L) * 3_600_000L +
+            (m.toLongOrNull() ?: 0L) * 60_000L +
+            (s.toLongOrNull() ?: 0L) * 1_000L +
+            (ms.toLongOrNull() ?: 0L)
     }
 
     private fun formatSrt(rawMs: Long): String {

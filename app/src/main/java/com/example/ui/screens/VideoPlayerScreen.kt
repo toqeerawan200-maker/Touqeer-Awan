@@ -135,9 +135,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.foundation.layout.fillMaxHeight
 import com.example.R
 import com.example.data.model.AspectResizeMode
 import com.example.data.model.AudioTrackInfo
+import com.example.data.model.DecoderMode
+import com.example.data.model.HudStyle
 import com.example.data.model.SubtitleTrackInfo
 import com.example.data.model.VideoFilterSettings
 import com.example.data.model.VisualizerStyle
@@ -173,7 +179,10 @@ fun VideoPlayerScreen(
     visualizerSensitivity: Float,
     visualizerFrame: VisualizerFrame,
     showClockInFullscreen: Boolean,
+    hudStyle: HudStyle,
+    decoderMode: DecoderMode,
     inPipMode: Boolean,
+    onCycleDecoderMode: () -> Unit,
     onBack: () -> Unit,
     onPlayAsAudio: () -> Unit,
     onOpenFloatingPopup: () -> Unit,
@@ -208,8 +217,12 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val view = LocalView.current
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val audioManager = remember(context) {
+        runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
+    }
+    val maxVolume = remember(audioManager) {
+        runCatching { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15 }.getOrDefault(15).coerceAtLeast(1)
+    }
 
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -248,15 +261,17 @@ fun VideoPlayerScreen(
 
     DisposableEffect(activity) {
         val window = activity?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        view.keepScreenOn = true
+        val controller = runCatching { window?.let { WindowCompat.getInsetsController(it, view) } }.getOrNull()
+        runCatching {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+            view.keepScreenOn = true
+        }
         onDispose {
-            playerViewRef?.player = null
-            view.keepScreenOn = false
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            runCatching { playerViewRef?.player = null }
+            runCatching { view.keepScreenOn = false }
+            runCatching { controller?.show(WindowInsetsCompat.Type.systemBars()) }
+            runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
     }
 
@@ -305,7 +320,14 @@ fun VideoPlayerScreen(
             AndroidView(
                 factory = { ctx ->
                     val pv = if (useTextureView) {
-                        LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null) as PlayerView
+                        runCatching {
+                            LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null) as PlayerView
+                        }.getOrElse {
+                            PlayerView(ctx).apply {
+                                useController = false
+                                setShutterBackgroundColor(AndroidColor.BLACK)
+                            }
+                        }
                     } else {
                         PlayerView(ctx).apply {
                             useController = false
@@ -334,21 +356,23 @@ fun VideoPlayerScreen(
                         val alpha = (playbackState.subtitleSettings.bgOpacity * 255).roundToInt().coerceIn(0, 255)
                         val bgColor = AndroidColor.argb(alpha, 0, 0, 0)
                         val textColor = playbackState.subtitleSettings.textColorArgb.toInt()
-                        sv.setStyle(
-                            CaptionStyleCompat(
-                                textColor,
-                                bgColor,
-                                AndroidColor.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                AndroidColor.BLACK,
-                                null,
-                            ),
-                        )
-                        sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, playbackState.subtitleSettings.fontSizeSp)
+                        runCatching {
+                            sv.setStyle(
+                                CaptionStyleCompat(
+                                    textColor,
+                                    bgColor,
+                                    AndroidColor.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                    AndroidColor.BLACK,
+                                    null,
+                                ),
+                            )
+                            sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, playbackState.subtitleSettings.fontSizeSp)
+                        }
                     }
                 },
                 onRelease = { pv ->
-                    pv.player = null
+                    runCatching { pv.player = null }
                 },
                 modifier = videoFrameModifier.graphicsLayer {
                     scaleX = if (playbackState.videoFilters.mirrored) -1f else 1f
@@ -457,31 +481,121 @@ fun VideoPlayerScreen(
             )
         }
 
-        // Gesture HUD with smooth fade + spring scale
+        // Double-Tap ±10s Curved Side Ripple Overlay (YouTube / MX modern style)
         AnimatedVisibility(
-            visible = hudType != GestureHudType.NONE && !inPipMode,
-            enter = fadeIn(animationSpec = tween(150)) + scaleIn(
-                initialScale = 0.84f,
+            visible = hudType == GestureHudType.DOUBLE_TAP_BACK && !inPipMode,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.88f, transformOrigin = TransformOrigin(0f, 0.5f)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(196.dp),
+        ) {
+            DoubleTapRippleArc(
+                isForward = false,
+                seconds = doubleTapSeekSec,
+                accent = MaterialTheme.colorScheme.primary,
+            )
+        }
+        AnimatedVisibility(
+            visible = hudType == GestureHudType.DOUBLE_TAP_FWD && !inPipMode,
+            enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.88f, transformOrigin = TransformOrigin(1f, 0.5f)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(196.dp),
+        ) {
+            DoubleTapRippleArc(
+                isForward = true,
+                seconds = doubleTapSeekSec,
+                accent = MaterialTheme.colorScheme.primary,
+            )
+        }
+
+        // Edge-Capsule Vertical HUD (Brightness on Left Edge, Volume/Boost on Right Edge)
+        AnimatedVisibility(
+            visible = hudStyle == HudStyle.EDGE_CAPSULE && hudType == GestureHudType.BRIGHTNESS && !inPipMode,
+            enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.86f),
+            exit = fadeOut(tween(190)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .displayCutoutPadding()
+                .padding(start = 22.dp),
+        ) {
+            VerticalEdgeCapsuleHud(
+                icon = Icons.Rounded.BrightnessHigh,
+                label = "${(hudValue * 100).roundToInt()}%",
+                progress = hudValue,
+                accent = MaterialTheme.colorScheme.tertiary,
+            )
+        }
+        AnimatedVisibility(
+            visible = hudStyle == HudStyle.EDGE_CAPSULE && hudType == GestureHudType.VOLUME && !inPipMode,
+            enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.86f),
+            exit = fadeOut(tween(190)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .displayCutoutPadding()
+                .padding(end = 22.dp),
+        ) {
+            val isTurbo = hudVolumePercent > 100
+            val accent = when {
+                hudVolumePercent >= 250 -> MaterialTheme.colorScheme.error
+                isTurbo -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.secondary
+            }
+            VerticalEdgeCapsuleHud(
+                icon = if (isTurbo) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.VolumeUp,
+                label = if (isTurbo) "$hudVolumePercent%" else "$hudVolumePercent%",
+                progress = hudValue,
+                accent = accent,
+                isTurbo = isTurbo,
+            )
+        }
+
+        // Speed / Seek / Screenshot / Minimal Pill / Classic Center HUD
+        val showPrimaryHud = !inPipMode && when (hudType) {
+            GestureHudType.HOLD_FAST, GestureHudType.SEEK, GestureHudType.SCREENSHOT -> true
+            GestureHudType.BRIGHTNESS, GestureHudType.VOLUME -> hudStyle != HudStyle.EDGE_CAPSULE
+            else -> false
+        }
+        AnimatedVisibility(
+            visible = showPrimaryHud,
+            enter = fadeIn(animationSpec = tween(140)) + scaleIn(
+                initialScale = 0.86f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
                     stiffness = Spring.StiffnessMedium,
                 ),
             ),
             exit = fadeOut(animationSpec = tween(170)) + scaleOut(
-                targetScale = 0.88f,
+                targetScale = 0.90f,
                 animationSpec = tween(170),
             ),
             modifier = Modifier.align(
-                if (hudType == GestureHudType.HOLD_FAST) Alignment.TopCenter else Alignment.Center,
+                if (hudType == GestureHudType.HOLD_FAST || hudStyle == HudStyle.MINIMAL_PILL &&
+                    (hudType == GestureHudType.BRIGHTNESS || hudType == GestureHudType.VOLUME)
+                ) Alignment.TopCenter else Alignment.Center,
             ),
         ) {
             when (hudType) {
-                GestureHudType.BRIGHTNESS -> GestureMeterHud(
-                    icon = Icons.Rounded.BrightnessHigh,
-                    label = "${(hudValue * 100).roundToInt()}%",
-                    progress = hudValue,
-                    accent = MaterialTheme.colorScheme.tertiary,
-                )
+                GestureHudType.BRIGHTNESS -> if (hudStyle == HudStyle.MINIMAL_PILL) {
+                    MinimalPillHud(
+                        icon = Icons.Rounded.BrightnessHigh,
+                        label = "${(hudValue * 100).roundToInt()}%",
+                        progress = hudValue,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.displayCutoutPadding().statusBarsPadding().padding(top = 24.dp),
+                    )
+                } else {
+                    GestureMeterHud(
+                        icon = Icons.Rounded.BrightnessHigh,
+                        label = "${(hudValue * 100).roundToInt()}%",
+                        progress = hudValue,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
                 GestureHudType.VOLUME -> {
                     val isTurbo = hudVolumePercent > 100
                     val accent = when {
@@ -489,12 +603,23 @@ fun VideoPlayerScreen(
                         isTurbo -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.secondary
                     }
-                    GestureMeterHud(
-                        icon = if (isTurbo) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.VolumeUp,
-                        label = if (isTurbo) "BOOST $hudVolumePercent%" else "$hudVolumePercent%",
-                        progress = hudValue,
-                        accent = accent,
-                    )
+                    val label = if (isTurbo) "BOOST $hudVolumePercent%" else "$hudVolumePercent%"
+                    if (hudStyle == HudStyle.MINIMAL_PILL) {
+                        MinimalPillHud(
+                            icon = if (isTurbo) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.VolumeUp,
+                            label = label,
+                            progress = hudValue,
+                            accent = accent,
+                            modifier = Modifier.displayCutoutPadding().statusBarsPadding().padding(top = 24.dp),
+                        )
+                    } else {
+                        GestureMeterHud(
+                            icon = if (isTurbo) Icons.Rounded.Bolt else Icons.AutoMirrored.Rounded.VolumeUp,
+                            label = label,
+                            progress = hudValue,
+                            accent = accent,
+                        )
+                    }
                 }
                 GestureHudType.HOLD_FAST -> SpeedOverlayPill(
                     activeSpeed = activeHoldSpeed,
@@ -504,22 +629,21 @@ fun VideoPlayerScreen(
                         .padding(top = 20.dp),
                 )
                 GestureHudType.SEEK -> Surface(
-                    color = Color.Black.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.80f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(formatDuration(seekPreviewMs), style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                        Text(formatDuration(seekPreviewMs), style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
                         val sign = if (seekDeltaMs >= 0) "+" else "-"
                         Text("$sign${formatDuration(abs(seekDeltaMs))}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                GestureHudType.DOUBLE_TAP_BACK -> GestureMeterHud(Icons.Rounded.FastRewind, "-${doubleTapSeekSec}s", 1f, MaterialTheme.colorScheme.primary)
-                GestureHudType.DOUBLE_TAP_FWD -> GestureMeterHud(Icons.Rounded.FastForward, "+${doubleTapSeekSec}s", 1f, MaterialTheme.colorScheme.primary)
                 GestureHudType.SCREENSHOT -> GestureMeterHud(Icons.Rounded.CameraAlt, "Saved!", 1f, MaterialTheme.colorScheme.secondary)
-                GestureHudType.NONE -> Unit
+                else -> Unit
             }
         }
 
@@ -646,7 +770,7 @@ fun VideoPlayerScreen(
                         )
                         val infoParts = buildList {
                             playbackState.currentItem?.resolutionLabel?.let(::add)
-                            add(if (useTextureView) "TEX" else "HW")
+                            if (useTextureView) add("TEX")
                             add(playbackState.aspectMode.label)
                             if (volumeBoostPercent > 100) add("BOOST $volumeBoostPercent%")
                         }
@@ -658,6 +782,43 @@ fun VideoPlayerScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    // Interactive HW+ / HW / SW Decoder Badge
+                    val decLabel = when (decoderMode) {
+                        DecoderMode.AUTO -> "HW+"
+                        DecoderMode.HARDWARE -> "HW"
+                        DecoderMode.SOFTWARE -> "SW"
+                    }
+                    Surface(
+                        onClick = onCycleDecoderMode,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (decoderMode == DecoderMode.SOFTWARE) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+                        } else Color.Black.copy(alpha = 0.48f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (decoderMode == DecoderMode.SOFTWARE) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("video_decoder_toggle_btn"),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        ) {
+                            Text(
+                                text = decLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (decoderMode == DecoderMode.SOFTWARE) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                     if (showClockInFullscreen && clockText.isNotEmpty()) {
                         Surface(
@@ -1133,6 +1294,164 @@ private fun captureVideoScreenshot(
             )
         }
         else -> onResult("Screenshot unsupported on this surface")
+    }
+}
+
+@Composable
+private fun VerticalEdgeCapsuleHud(
+    icon: ImageVector,
+    label: String,
+    progress: Float,
+    accent: Color,
+    isTurbo: Boolean = false,
+) {
+    Surface(
+        color = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(28.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        shadowElevation = 10.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(56.dp)
+                .padding(vertical = 14.dp, horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isTurbo) accent else Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Box(
+                modifier = Modifier
+                    .width(10.dp)
+                    .height(128.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(progress.coerceIn(0.03f, 1f))
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(accent, accent.copy(alpha = 0.65f)),
+                            ),
+                        ),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinimalPillHud(
+    icon: ImageVector,
+    label: String,
+    progress: Float,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color.Black.copy(alpha = 0.78f),
+        shape = CircleShape,
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        shadowElevation = 8.dp,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                color = accent,
+                trackColor = Color.White.copy(alpha = 0.22f),
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(6.dp)
+                    .clip(CircleShape),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DoubleTapRippleArc(
+    isForward: Boolean,
+    seconds: Int,
+    accent: Color,
+) {
+    val shape = if (isForward) {
+        RoundedCornerShape(topStart = 180.dp, bottomStart = 180.dp)
+    } else {
+        RoundedCornerShape(topEnd = 180.dp, bottomEnd = 180.dp)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = if (isForward) {
+                        listOf(Color.Transparent, accent.copy(alpha = 0.20f), Color.Black.copy(alpha = 0.50f))
+                    } else {
+                        listOf(Color.Black.copy(alpha = 0.50f), accent.copy(alpha = 0.20f), Color.Transparent)
+                    },
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val chevron = if (isForward) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowLeft
+                val alphas = if (isForward) listOf(0.38f, 0.72f, 1.0f) else listOf(1.0f, 0.72f, 0.38f)
+                alphas.forEach { a ->
+                    Icon(
+                        imageVector = chevron,
+                        contentDescription = null,
+                        tint = accent.copy(alpha = a),
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+            Text(
+                text = if (isForward) "+${seconds}s" else "-${seconds}s",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 

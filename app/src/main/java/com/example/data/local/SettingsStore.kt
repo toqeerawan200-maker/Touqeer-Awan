@@ -9,9 +9,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppLogoOption
 import com.example.data.model.AudioTapMode
+import com.example.data.model.DecoderMode
 import com.example.data.model.EqualizerPresets
 import com.example.data.model.EqualizerUiState
+import com.example.data.model.HudStyle
 import com.example.data.model.PlaybackPreferences
 import com.example.data.model.ReverbPreset
 import com.example.data.model.SubtitleSettings
@@ -52,6 +55,12 @@ class SettingsStore(private val context: Context) {
         val LIVE_UPDATE_NOTIF_ENABLED = booleanPreferencesKey("live_update_notif_enabled")
         val CUSTOM_VOLUME_HUD_ENABLED = booleanPreferencesKey("custom_volume_hud_enabled")
         val SHOW_CLOCK_IN_FULLSCREEN = booleanPreferencesKey("show_clock_in_fullscreen")
+        val SHOW_HIDDEN_FILES = booleanPreferencesKey("show_hidden_files")
+        val DECODER_MODE = stringPreferencesKey("decoder_mode")
+        val HUD_STYLE = stringPreferencesKey("hud_style")
+        val APP_LOGO_OPTION = stringPreferencesKey("app_logo_option")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val UPDATE_MANIFEST_URL = stringPreferencesKey("update_manifest_url")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
@@ -65,6 +74,8 @@ class SettingsStore(private val context: Context) {
         val VOICE_CLARITY = booleanPreferencesKey("voice_clarity")
         val NIGHT_MODE = booleanPreferencesKey("night_mode")
         val VOLUME_BOOST = intPreferencesKey("volume_boost_pct")
+        val SAFE_MODE_ENABLED = booleanPreferencesKey("safe_mode_enabled")
+        val LAST_SUCCESSFUL_PLAYBACK_MS = longPreferencesKey("last_successful_playback_ms")
     }
 
     val themeMode: Flow<ThemeMode> = context.veloDataStore.data.map { prefs ->
@@ -128,6 +139,15 @@ class SettingsStore(private val context: Context) {
     }
 
     val playbackPreferences: Flow<PlaybackPreferences> = context.veloDataStore.data.map { prefs ->
+        val decoder = runCatching {
+            DecoderMode.valueOf(prefs[Keys.DECODER_MODE] ?: DecoderMode.AUTO.name)
+        }.getOrDefault(DecoderMode.AUTO)
+        val hud = runCatching {
+            HudStyle.valueOf(prefs[Keys.HUD_STYLE] ?: HudStyle.EDGE_CAPSULE.name)
+        }.getOrDefault(HudStyle.EDGE_CAPSULE)
+        val logo = runCatching {
+            AppLogoOption.valueOf(prefs[Keys.APP_LOGO_OPTION] ?: AppLogoOption.EMERALD_GOLD.name)
+        }.getOrDefault(AppLogoOption.EMERALD_GOLD)
         PlaybackPreferences(
             playWithOtherApps = prefs[Keys.PLAY_WITH_OTHER_APPS] ?: false,
             gaplessPlayback = prefs[Keys.GAPLESS_PLAYBACK] ?: true,
@@ -137,6 +157,12 @@ class SettingsStore(private val context: Context) {
             liveUpdateNotifEnabled = prefs[Keys.LIVE_UPDATE_NOTIF_ENABLED] ?: true,
             customVolumeHudEnabled = prefs[Keys.CUSTOM_VOLUME_HUD_ENABLED] ?: true,
             showClockInFullscreen = prefs[Keys.SHOW_CLOCK_IN_FULLSCREEN] ?: false,
+            showHiddenFiles = prefs[Keys.SHOW_HIDDEN_FILES] ?: false,
+            decoderMode = decoder,
+            hudStyle = hud,
+            appLogoOption = logo,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL].orEmpty(),
         )
     }
 
@@ -146,6 +172,14 @@ class SettingsStore(private val context: Context) {
 
     val vaultBiometricEnabled: Flow<Boolean> = context.veloDataStore.data.map { prefs ->
         prefs[Keys.VAULT_BIOMETRIC_ENABLED] ?: true
+    }
+
+    val safeModeEnabled: Flow<Boolean> = context.veloDataStore.data.map { prefs ->
+        prefs[Keys.SAFE_MODE_ENABLED] ?: false
+    }
+
+    val lastSuccessfulPlaybackMs: Flow<Long> = context.veloDataStore.data.map { prefs ->
+        prefs[Keys.LAST_SUCCESSFUL_PLAYBACK_MS] ?: 0L
     }
 
     val equalizerState: Flow<EqualizerUiState> = context.veloDataStore.data.map { prefs ->
@@ -268,6 +302,30 @@ class SettingsStore(private val context: Context) {
         context.veloDataStore.edit { it[Keys.SHOW_CLOCK_IN_FULLSCREEN] = enabled }
     }
 
+    suspend fun setShowHiddenFiles(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SHOW_HIDDEN_FILES] = enabled }
+    }
+
+    suspend fun setDecoderMode(mode: DecoderMode) {
+        context.veloDataStore.edit { it[Keys.DECODER_MODE] = mode.name }
+    }
+
+    suspend fun setHudStyle(style: HudStyle) {
+        context.veloDataStore.edit { it[Keys.HUD_STYLE] = style.name }
+    }
+
+    suspend fun setAppLogoOption(option: AppLogoOption) {
+        context.veloDataStore.edit { it[Keys.APP_LOGO_OPTION] = option.name }
+    }
+
+    suspend fun setAutoCheckUpdates(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setUpdateManifestUrl(url: String) {
+        context.veloDataStore.edit { it[Keys.UPDATE_MANIFEST_URL] = url.trim() }
+    }
+
     suspend fun setVaultBiometricEnabled(enabled: Boolean) {
         context.veloDataStore.edit { it[Keys.VAULT_BIOMETRIC_ENABLED] = enabled }
     }
@@ -310,6 +368,44 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.VOICE_CLARITY] = state.voiceClarity
             prefs[Keys.NIGHT_MODE] = state.nightMode
             prefs[Keys.VOLUME_BOOST] = state.volumeBoostPercent.coerceIn(0, 300)
+        }
+    }
+
+    suspend fun getLastSuccessfulPlaybackMs(): Long {
+        return context.veloDataStore.data.first()[Keys.LAST_SUCCESSFUL_PLAYBACK_MS] ?: 0L
+    }
+
+    suspend fun setLastSuccessfulPlaybackMs(timestampMs: Long) {
+        context.veloDataStore.edit { it[Keys.LAST_SUCCESSFUL_PLAYBACK_MS] = timestampMs }
+    }
+
+    suspend fun setSafeModeEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SAFE_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun enableSafeModeAndDisableHeavyFeatures() {
+        context.veloDataStore.edit { prefs ->
+            prefs[Keys.SAFE_MODE_ENABLED] = true
+            prefs[Keys.LIVE_PILL_ENABLED] = false
+            prefs[Keys.LIVE_UPDATE_NOTIF_ENABLED] = false
+            prefs[Keys.VISUALIZER_ENABLED] = false
+            prefs[Keys.CROSSFADE_ENABLED] = false
+            prefs[Keys.VOICE_CLARITY] = false
+            prefs[Keys.NIGHT_MODE] = false
+            val currentBoost = prefs[Keys.VOLUME_BOOST] ?: 100
+            if (currentBoost > 100) {
+                prefs[Keys.VOLUME_BOOST] = 100
+            }
+        }
+    }
+
+    suspend fun disableSafeModeAndRestoreDefaults(nowMs: Long) {
+        context.veloDataStore.edit { prefs ->
+            prefs[Keys.SAFE_MODE_ENABLED] = false
+            prefs[Keys.LAST_SUCCESSFUL_PLAYBACK_MS] = nowMs
+            prefs[Keys.LIVE_PILL_ENABLED] = true
+            prefs[Keys.LIVE_UPDATE_NOTIF_ENABLED] = true
+            prefs[Keys.VISUALIZER_ENABLED] = true
         }
     }
 

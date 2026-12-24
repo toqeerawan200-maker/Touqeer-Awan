@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.veloplay.mkxrtq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
+    versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "dev")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

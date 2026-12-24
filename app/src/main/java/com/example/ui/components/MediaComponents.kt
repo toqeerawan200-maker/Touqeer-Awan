@@ -66,13 +66,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
+import coil.size.Precision
+import coil.size.Size
 import com.example.R
 import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
+import com.example.data.repository.AudioArtworkRequest
 import java.util.Locale
 
 fun formatDuration(ms: Long): String {
@@ -107,6 +111,8 @@ fun MediaThumbnail(
     cornerRadius: Dp = 12.dp,
     progressFraction: Float = 0f,
     showDurationBadge: Boolean = true,
+    decodeWidthPx: Int = if (item.kind == MediaKind.VIDEO) 320 else 160,
+    decodeHeightPx: Int = if (item.kind == MediaKind.VIDEO) 180 else 160,
 ) {
     val context = LocalContext.current
     val fallbackRes = if (item.kind == MediaKind.VIDEO) {
@@ -114,11 +120,27 @@ fun MediaThumbnail(
     } else {
         R.drawable.img_album_placeholder_1797684158465
     }
-    val modelData = if (item.kind == MediaKind.AUDIO) item.albumArtUri ?: fallbackRes else item.uri
+    val modelData: Any = if (item.kind == MediaKind.AUDIO) {
+        AudioArtworkRequest(audioUri = item.uri, albumArtUri = item.albumArtUri)
+    } else {
+        item.uri
+    }
+    val safeW = decodeWidthPx.coerceIn(64, 480)
+    val safeH = decodeHeightPx.coerceIn(64, 320)
+    val cacheKey = remember(item.uri, item.albumArtUri, item.kind, safeW, safeH) {
+        if (item.kind == MediaKind.AUDIO) "audio_art_${item.uri}_${safeW}x${safeH}"
+        else "video_frame_${item.uri}_${safeW}x${safeH}"
+    }
 
-    val request = remember(modelData, item.kind) {
+    val request = remember(modelData, item.kind, cacheKey, safeW, safeH) {
         ImageRequest.Builder(context)
             .data(modelData)
+            .size(Size(safeW, safeH))
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
+            .placeholderMemoryCacheKey(cacheKey)
             .crossfade(true)
             .apply {
                 if (item.kind == MediaKind.VIDEO) {
@@ -253,6 +275,8 @@ fun VideoListRow(
             item = item,
             cornerRadius = 12.dp,
             progressFraction = progressFraction,
+            decodeWidthPx = 280,
+            decodeHeightPx = 158,
             modifier = Modifier
                 .width(124.dp)
                 .aspectRatio(16f / 9f),
@@ -381,6 +405,8 @@ fun VideoGridCard(
                 item = item,
                 cornerRadius = 14.dp,
                 progressFraction = progressFraction,
+                decodeWidthPx = 384,
+                decodeHeightPx = 240,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f),
@@ -449,6 +475,8 @@ fun AudioTrackRow(
                 item = item,
                 cornerRadius = 12.dp,
                 showDurationBadge = false,
+                decodeWidthPx = 128,
+                decodeHeightPx = 128,
                 modifier = Modifier.fillMaxSize(),
             )
             if (isCurrent) {

@@ -89,6 +89,8 @@ fun VideosScreen(
     onAddToQueue: (MediaItemData) -> Unit,
     onLockToVault: (MediaItemData) -> Unit,
     onOpenSettings: () -> Unit,
+    safeModeEnabled: Boolean = false,
+    onTurnSafeModeFeaturesBackOn: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showFolders by rememberSaveable { mutableStateOf(false) }
@@ -133,13 +135,13 @@ fun VideosScreen(
                 }
             } else {
                 Image(
-                    painter = painterResource(R.drawable.img_islamic_logo),
+                    painter = painterResource(R.drawable.img_veloplay_logo),
                     contentDescription = "VeloPlay Logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(38.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -272,6 +274,41 @@ fun VideosScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 color = MaterialTheme.colorScheme.primary,
             )
+        }
+
+        if (safeModeEnabled) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("home_safe_mode_banner"),
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Safe Mode is active",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Disabled after a crash: Live Pill, Visualizer, Crossfade, Boost >100%, Voice Clarity, and Night Mode. Playback still works.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.TextButton(
+                        onClick = onTurnSafeModeFeaturesBackOn,
+                        modifier = Modifier.testTag("safe_mode_restore_btn"),
+                    ) {
+                        Text(
+                            text = "Turn features back on",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
         }
 
         when {

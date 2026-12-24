@@ -40,10 +40,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.AppLogoOption
 import com.example.ui.theme.NotoNaskhArabicFamily
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+fun appLogoDrawableRes(@Suppress("UNUSED_PARAMETER") option: AppLogoOption = AppLogoOption.EMERALD_GOLD): Int =
+    R.drawable.img_veloplay_logo
 
 /**
  * Subtle geometric Islamic 8-point star (Khatam / Mashrabiya) lattice pattern
@@ -164,7 +168,10 @@ fun VeloAtmosphereBackground(
  * and bilingual title. Auto-dismissed by VeloPlayRoot after ~1.1s.
  */
 @Composable
-fun BrandSplashScreen(modifier: Modifier = Modifier) {
+fun BrandSplashScreen(
+    appLogoOption: AppLogoOption = AppLogoOption.EMERALD_GOLD,
+    modifier: Modifier = Modifier,
+) {
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { started = true }
 
@@ -186,19 +193,14 @@ fun BrandSplashScreen(modifier: Modifier = Modifier) {
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        colors.surfaceContainerHigh,
-                        colors.background,
-                        colors.surfaceContainerLowest,
+                        Color(0xFF13223D),
+                        Color(0xFF0B1425),
+                        Color(0xFF070C17),
                     ),
                 ),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        IslamicPatternOverlay(
-            color = colors.primary,
-            alpha = 0.09f,
-            spacingDp = 80f,
-        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -208,40 +210,44 @@ fun BrandSplashScreen(modifier: Modifier = Modifier) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(132.dp)
-                    .clip(RoundedCornerShape(32.dp))
+                    .size(124.dp)
+                    .clip(RoundedCornerShape(30.dp))
                     .border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(listOf(colors.primary, colors.secondary.copy(alpha = 0.45f))),
-                        shape = RoundedCornerShape(32.dp),
+                        width = 1.5.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color(0xFF00E5FF).copy(alpha = 0.85f),
+                                Color(0xFF7C4DFF).copy(alpha = 0.65f),
+                            ),
+                        ),
+                        shape = RoundedCornerShape(30.dp),
                     ),
             ) {
                 Image(
-                    painter = painterResource(R.drawable.img_islamic_logo),
+                    painter = painterResource(R.drawable.img_veloplay_logo),
                     contentDescription = "VeloPlay Logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
                 text = "VeloPlay",
                 style = MaterialTheme.typography.displaySmall,
-                color = colors.primary,
+                color = Color.White,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "ویڈیو اور آڈیو اسٹوڈیو پلیئر",
-                fontFamily = NotoNaskhArabicFamily,
-                fontSize = 16.sp,
-                color = colors.onBackground.copy(alpha = 0.88f),
+                text = "HD Video & Audio Player",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF7DD3FC),
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = "300% BOOST • 10-BAND EQ • HD PIP",
+                text = "HW+/SW • 300% BOOST • 10-BAND EQ",
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.secondary,
+                color = Color.White.copy(alpha = 0.58f),
             )
         }
     }

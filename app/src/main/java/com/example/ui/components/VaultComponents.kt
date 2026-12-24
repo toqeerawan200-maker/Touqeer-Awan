@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -49,12 +50,23 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
 
+private fun findFragmentActivity(context: Context): FragmentActivity? {
+    var cur: Context? = context
+    while (cur is ContextWrapper) {
+        if (cur is FragmentActivity) return cur
+        cur = cur.baseContext
+    }
+    return cur as? FragmentActivity
+}
+
 fun canUseBiometrics(context: Context): Boolean {
-    val mgr = BiometricManager.from(context)
-    val res = mgr.canAuthenticate(
-        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
-    )
-    return res == BiometricManager.BIOMETRIC_SUCCESS
+    return runCatching {
+        val mgr = BiometricManager.from(context)
+        val res = mgr.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
+        )
+        res == BiometricManager.BIOMETRIC_SUCCESS
+    }.getOrDefault(false)
 }
 
 fun launchBiometricPrompt(
@@ -64,30 +76,34 @@ fun launchBiometricPrompt(
     onSuccess: () -> Unit,
     onError: (String) -> Unit,
 ) {
-    val executor = ContextCompat.getMainExecutor(activity)
-    val prompt = BiometricPrompt(
-        activity,
-        executor,
-        object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                super.onAuthenticationSucceeded(result)
-                onSuccess()
-            }
-
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                super.onAuthenticationError(errorCode, errString)
-                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                    onError(errString.toString())
+    runCatching {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
                 }
-            }
-        },
-    )
-    val info = BiometricPrompt.PromptInfo.Builder()
-        .setTitle(title)
-        .setSubtitle(subtitle)
-        .setNegativeButtonText("Use PIN")
-        .build()
-    prompt.authenticate(info)
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        onError(errString.toString())
+                    }
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText("Use PIN")
+            .build()
+        prompt.authenticate(info)
+    }.onFailure { err ->
+        onError(err.localizedMessage ?: "Biometric unlock unavailable on this device.")
+    }
 }
 
 @Composable
@@ -100,7 +116,7 @@ fun VaultPinDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val activity = context as? FragmentActivity
+    val activity = remember(context) { findFragmentActivity(context) }
     val scope = rememberCoroutineScope()
     val biometricsAvailable = remember { !isSettingUp && biometricEnabled && canUseBiometrics(context) }
 

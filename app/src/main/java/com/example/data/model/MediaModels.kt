@@ -26,6 +26,25 @@ enum class VisualizerStyle(val label: String, val urduLabel: String) {
     RIBBON("Smooth Ribbon", "ریشم ربن"),
 }
 
+enum class DecoderMode(val label: String, val urduLabel: String) {
+    AUTO("HW+ Auto", "خودکار (HW+)"),
+    HARDWARE("HW Decoder", "ہارڈویئر (HW)"),
+    SOFTWARE("SW Decoder", "سافٹ ویئر (SW)"),
+}
+
+enum class HudStyle(val label: String, val urduLabel: String) {
+    EDGE_CAPSULE("Edge Capsules", "جدید سائیڈ بار"),
+    MINIMAL_PILL("Minimal Pill", "ہلکا جدید پِل"),
+    CLASSIC_CENTER("Classic Center", "کلاسک درمیانی"),
+}
+
+enum class AppLogoOption(val label: String, val urduLabel: String, val subtitle: String) {
+    EMERALD_GOLD("Emerald & Gold", "زمردی اور سونا", "Crescent wave emblem"),
+    OBSIDIAN_PRISM("Obsidian Prism", "سیاہ پرزم گولڈ", "Glass prism equalizer"),
+    SAPPHIRE_WAVE("Sapphire Wave", "نیلا ساپھائر", "Acoustic aperture ring"),
+    LEGACY_CRESCENT("Classic Emblem", "کلاسک لوگو", "Original VeloPlay mark"),
+}
+
 @Immutable
 data class PlaybackPreferences(
     val playWithOtherApps: Boolean = false,
@@ -36,6 +55,12 @@ data class PlaybackPreferences(
     val liveUpdateNotifEnabled: Boolean = true,
     val customVolumeHudEnabled: Boolean = true,
     val showClockInFullscreen: Boolean = false,
+    val showHiddenFiles: Boolean = false,
+    val decoderMode: DecoderMode = DecoderMode.AUTO,
+    val hudStyle: HudStyle = HudStyle.EDGE_CAPSULE,
+    val appLogoOption: AppLogoOption = AppLogoOption.EMERALD_GOLD,
+    val autoCheckUpdates: Boolean = true,
+    val updateManifestUrl: String = "",
 ) {
     val crossfadeDurationMs: Long get() = crossfadeDurationSec.coerceIn(1, 12) * 1000L
 }

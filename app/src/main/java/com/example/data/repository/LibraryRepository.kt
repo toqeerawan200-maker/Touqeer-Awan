@@ -8,8 +8,11 @@ import com.example.data.local.PlaybackProgressEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
 import com.example.data.local.SettingsStore
+import com.example.data.model.AppLogoOption
 import com.example.data.model.AudioTapMode
+import com.example.data.model.DecoderMode
 import com.example.data.model.EqualizerUiState
+import com.example.data.model.HudStyle
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
 import com.example.data.model.MediaTagOverride
@@ -93,6 +96,8 @@ class LibraryRepository(
     val hasVaultPin: Flow<Boolean> = settings.hasVaultPin
     val vaultBiometricEnabled: Flow<Boolean> = settings.vaultBiometricEnabled
     val equalizerState: Flow<EqualizerUiState> = settings.equalizerState
+    val safeModeEnabled: Flow<Boolean> = settings.safeModeEnabled
+    val lastSuccessfulPlaybackMs: Flow<Long> = settings.lastSuccessfulPlaybackMs
 
     fun observePlaylistItems(playlistId: Long): Flow<List<MediaItemData>> {
         return dao.observePlaylistItems(playlistId).map { rows ->
@@ -215,11 +220,22 @@ class LibraryRepository(
     suspend fun setLiveUpdateNotifEnabled(enabled: Boolean) = settings.setLiveUpdateNotifEnabled(enabled)
     suspend fun setCustomVolumeHudEnabled(enabled: Boolean) = settings.setCustomVolumeHudEnabled(enabled)
     suspend fun setShowClockInFullscreen(enabled: Boolean) = settings.setShowClockInFullscreen(enabled)
+    suspend fun setShowHiddenFiles(enabled: Boolean) = settings.setShowHiddenFiles(enabled)
+    suspend fun setDecoderMode(mode: DecoderMode) = settings.setDecoderMode(mode)
+    suspend fun setHudStyle(style: HudStyle) = settings.setHudStyle(style)
+    suspend fun setAppLogoOption(option: AppLogoOption) = settings.setAppLogoOption(option)
+    suspend fun setAutoCheckUpdates(enabled: Boolean) = settings.setAutoCheckUpdates(enabled)
+    suspend fun setUpdateManifestUrl(url: String) = settings.setUpdateManifestUrl(url)
     suspend fun setVaultBiometricEnabled(enabled: Boolean) = settings.setVaultBiometricEnabled(enabled)
     suspend fun setVaultPin(pin: String) = settings.setVaultPin(pin)
     suspend fun verifyVaultPin(pin: String): Boolean = settings.verifyVaultPin(pin)
     suspend fun clearVaultPin() = settings.clearVaultPin()
     suspend fun saveEqualizer(state: EqualizerUiState) = settings.saveEqualizer(state)
+    suspend fun getLastSuccessfulPlaybackMs(): Long = settings.getLastSuccessfulPlaybackMs()
+    suspend fun setLastSuccessfulPlaybackMs(timestampMs: Long) = settings.setLastSuccessfulPlaybackMs(timestampMs)
+    suspend fun setSafeModeEnabled(enabled: Boolean) = settings.setSafeModeEnabled(enabled)
+    suspend fun enableSafeModeAndDisableHeavyFeatures() = settings.enableSafeModeAndDisableHeavyFeatures()
+    suspend fun disableSafeModeAndRestoreDefaults(nowMs: Long) = settings.disableSafeModeAndRestoreDefaults(nowMs)
 
     private fun FavoriteEntity.toMediaItem(): MediaItemData {
         val mediaKind = runCatching { MediaKind.valueOf(kind) }.getOrDefault(MediaKind.AUDIO)

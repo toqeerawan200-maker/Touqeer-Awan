@@ -17,7 +17,8 @@ import androidx.media3.exoplayer.ExoPlayer
  */
 class AudioFocusManager(context: Context) {
 
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioManager: AudioManager? =
+        runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull()
     private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
     private var focusRequest: AudioFocusRequest? = null
 
@@ -39,7 +40,9 @@ class AudioFocusManager(context: Context) {
     fun applyToPlayer(player: ExoPlayer, mixWithOthers: Boolean) {
         playWithOtherApps = mixWithOthers
         val attrs = buildMedia3Attributes()
-        player.setAudioAttributes(attrs, /* handleAudioFocus = */ !mixWithOthers)
+        runCatching {
+            player.setAudioAttributes(attrs, /* handleAudioFocus = */ !mixWithOthers)
+        }
         if (mixWithOthers) {
             abandonAnyHeldFocus()
         }
@@ -50,13 +53,14 @@ class AudioFocusManager(context: Context) {
      * so other apps immediately regain uninterrupted playback when Mix mode is enabled.
      */
     fun abandonAnyHeldFocus() {
+        val mgr = audioManager ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                focusRequest?.let { mgr.abandonAudioFocusRequest(it) }
                 focusRequest = null
             } else {
                 @Suppress("DEPRECATION")
-                legacyFocusListener?.let { audioManager.abandonAudioFocus(it) }
+                legacyFocusListener?.let { mgr.abandonAudioFocus(it) }
                 legacyFocusListener = null
             }
         }
@@ -67,6 +71,7 @@ class AudioFocusManager(context: Context) {
      */
     fun requestExclusiveFocusIfNeeded(onFocusChange: (Int) -> Unit): Boolean {
         if (playWithOtherApps) return true
+        val mgr = audioManager ?: return false
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val attrs = PlatformAudioAttributes.Builder()
@@ -80,13 +85,13 @@ class AudioFocusManager(context: Context) {
                     .setOnAudioFocusChangeListener(onFocusChange)
                     .build()
                 focusRequest = req
-                audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                mgr.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             } else {
                 @Suppress("DEPRECATION")
                 val listener = AudioManager.OnAudioFocusChangeListener(onFocusChange)
                 legacyFocusListener = listener
                 @Suppress("DEPRECATION")
-                audioManager.requestAudioFocus(
+                mgr.requestAudioFocus(
                     listener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN,

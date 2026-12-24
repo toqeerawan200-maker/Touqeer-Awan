@@ -118,7 +118,15 @@ fun FloatingVideoPopup(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null) as PlayerView).apply {
+                    val pv = runCatching {
+                        LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null) as PlayerView
+                    }.getOrElse {
+                        PlayerView(ctx).apply {
+                            useController = false
+                            setShutterBackgroundColor(AndroidColor.BLACK)
+                        }
+                    }
+                    pv.apply {
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -128,6 +136,9 @@ fun FloatingVideoPopup(
                 },
                 update = { pv ->
                     if (pv.player !== player) pv.player = player
+                },
+                onRelease = { pv ->
+                    runCatching { pv.player = null }
                 },
                 modifier = Modifier
                     .fillMaxSize()

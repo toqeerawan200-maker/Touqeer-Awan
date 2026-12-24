@@ -41,7 +41,7 @@ import kotlin.math.roundToInt
 fun PlayerGestureLayer(
     isScreenLocked: Boolean,
     activity: Activity?,
-    audioManager: AudioManager,
+    audioManager: AudioManager?,
     maxVolume: Int,
     durationMs: Long,
     positionMs: Long,
@@ -261,9 +261,10 @@ fun PlayerGestureLayer(
                                     }
                                     continue
                                 }
-                                // Horizontal slide while holding steps smoothly through 1.5x..4x
+                                // Tight horizontal slide while holding steps smoothly through 1.5x..4x
+                                // so users easily reach 4x without running off the screen edge
                                 val offsetX = change.position.x - holdStartX
-                                val stepWidth = (widthPx * 0.13f).coerceAtLeast(56f)
+                                val stepWidth = (widthPx * 0.065f).coerceIn(32f, 58f)
                                 val baseIndex = HoldSpeedSteps.indexOfFirst { abs(it - currentLongPressSpeed) < 0.08f }.coerceAtLeast(1)
                                 val deltaSteps = (offsetX / stepWidth).toInt()
                                 val targetIndex = (baseIndex + deltaSteps).coerceIn(0, HoldSpeedSteps.lastIndex)
@@ -359,27 +360,28 @@ private fun applyWindowBrightness(activity: Activity?, brightness: Float) {
 }
 
 private fun readCurrentCombinedVolume(
-    audioManager: AudioManager,
+    audioManager: AudioManager?,
     maxVolume: Int,
     boostPct: Int,
 ): Float {
-    val cur = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(maxVolume / 2)
+    val cur = runCatching { audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: (maxVolume / 2) }.getOrDefault(maxVolume / 2)
     val sysPct = (cur.toFloat() / maxVolume.coerceAtLeast(1).toFloat()) * 100f
     return if (boostPct > 100 && sysPct >= 99f) boostPct.toFloat().coerceIn(100f, 300f) else sysPct.coerceIn(0f, 100f)
 }
 
 private fun applySystemVolumeSafe(
-    audioManager: AudioManager,
+    audioManager: AudioManager?,
     maxVolume: Int,
     pct: Int,
 ) {
+    val mgr = audioManager ?: return
     runCatching {
         val clamped = pct.coerceIn(0, 300)
         if (clamped <= 100) {
             val sysTarget = ((clamped / 100f) * maxVolume).roundToInt().coerceIn(0, maxVolume)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysTarget, 0)
+            mgr.setStreamVolume(AudioManager.STREAM_MUSIC, sysTarget, 0)
         } else {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0)
+            mgr.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0)
         }
     }
 }

@@ -33,12 +33,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.EqualizerPreset
 import com.example.data.model.EqualizerUiState
+import com.example.data.model.MediaItemData
 import com.example.data.model.ReverbPreset
 import com.example.data.model.VisualizerStyle
+import com.example.player.AudioConversionResult
 import com.example.player.PlaybackUiState
 import com.example.player.VisualizerFrame
+import com.example.ui.ConversionUiState
 import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.components.HighEqualizerCard
+import com.example.ui.components.VideoToAudioConverterCard
 import com.example.ui.components.VolumeBoostCard
 
 /**
@@ -50,6 +54,8 @@ import com.example.ui.components.VolumeBoostCard
 fun ToolsScreen(
     eqState: EqualizerUiState,
     playbackState: PlaybackUiState,
+    videos: List<MediaItemData>,
+    conversionState: ConversionUiState,
     visualizerEnabled: Boolean,
     visualizerStyle: VisualizerStyle,
     visualizerSensitivity: Float,
@@ -69,6 +75,11 @@ fun ToolsScreen(
     onToggleSkipSilence: (Boolean) -> Unit,
     onPitchChange: (Float) -> Unit,
     onResetEq: () -> Unit,
+    onStartConvertVideo: (MediaItemData) -> Unit,
+    onPickVideoToConvert: () -> Unit,
+    onCancelConversion: () -> Unit,
+    onResetConversion: () -> Unit,
+    onPlayConvertedAudio: (AudioConversionResult) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -179,6 +190,19 @@ fun ToolsScreen(
                 onToggleSkipSilence = onToggleSkipSilence,
                 onPitchChange = onPitchChange,
                 onResetEq = onResetEq,
+            )
+        }
+
+        // Video to Audio (.m4a AAC) Lossless Extractor Card
+        item {
+            VideoToAudioConverterCard(
+                videos = videos,
+                conversionState = conversionState,
+                onStartConvert = onStartConvertVideo,
+                onPickVideoFile = onPickVideoToConvert,
+                onCancel = onCancelConversion,
+                onReset = onResetConversion,
+                onPlayConverted = onPlayConvertedAudio,
             )
         }
 

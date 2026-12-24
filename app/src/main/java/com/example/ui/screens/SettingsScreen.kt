@@ -77,6 +77,49 @@ import com.example.ui.theme.NotoNaskhArabicFamily
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.model.AppLogoOption
+import com.example.data.model.DecoderMode
+import com.example.data.model.HudStyle
+import com.example.player.DiagnosticsHelper
+import com.example.player.DiagnosticsSnapshot
+import com.example.player.UpdateCheckResult
+import com.example.ui.SelfTestState
+import com.example.ui.components.PrivacyPolicyDialog
+import com.example.ui.components.UpdateUrlConfigDialog
+import com.example.ui.components.appLogoDrawableRes
+
+private enum class SettingsCategory(val label: String) {
+    ALL("All"),
+    GENERAL("General"),
+    PLAYBACK("Playback"),
+    APPEARANCE("Appearance"),
+    INFO("About & Diagnostics"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -98,8 +141,16 @@ fun SettingsScreen(
     canPostPromotedLiveUpdates: Boolean,
     hasVaultPin: Boolean,
     vaultBiometricEnabled: Boolean,
+    updateState: UpdateCheckResult,
     bottomContentPadding: Dp,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectAppLogo: (AppLogoOption) -> Unit,
+    onSelectDecoderMode: (DecoderMode) -> Unit,
+    onSelectHudStyle: (HudStyle) -> Unit,
+    onToggleShowHiddenFiles: (Boolean) -> Unit,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit,
+    onSaveUpdateUrl: (String) -> Unit,
+    onCheckForUpdates: (String?) -> Unit,
     onToggleVisualizer: (Boolean) -> Unit,
     onSelectVisualizerStyle: (VisualizerStyle) -> Unit,
     onVisualizerSensitivityChange: (Float) -> Unit,
@@ -124,8 +175,25 @@ fun SettingsScreen(
     onToggleVaultBiometric: (Boolean) -> Unit,
     onClearVaultPin: () -> Unit,
     onOpenFile: () -> Unit,
+    safeModeEnabled: Boolean = false,
+    onToggleSafeMode: (Boolean) -> Unit = {},
+    diagnosticsSnapshot: DiagnosticsSnapshot? = null,
+    selfTestState: SelfTestState = SelfTestState.Idle,
+    onRunPlaybackSelfTest: () -> Unit = {},
+    onCopyDiagnosticsReport: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    var selectedCategory by remember { mutableStateOf(SettingsCategory.ALL) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showUpdateUrlDialog by remember { mutableStateOf(false) }
+
+    val showGeneral = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.GENERAL
+    val showPlayback = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.PLAYBACK
+    val showAppearance = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.APPEARANCE
+    val showInfo = selectedCategory == SettingsCategory.ALL || selectedCategory == SettingsCategory.INFO
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -138,48 +206,291 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Branded Header
+        // Clean Modern Branded Header with Version Pill
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Box {
-                    IslamicPatternOverlay(
-                        color = MaterialTheme.colorScheme.primary,
-                        alpha = 0.08f,
-                        spacingDp = 52f,
-                    )
-                    Row(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.img_veloplay_logo),
+                        contentDescription = "VeloPlay Logo",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.img_islamic_logo),
-                            contentDescription = "VeloPlay Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    1.2.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                    RoundedCornerShape(14.dp),
-                                ),
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                RoundedCornerShape(15.dp),
+                            ),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(
-                                text = "ایپ سیٹنگز • پلے بیک، لائیو پل، ویژولائزر، تھیم",
-                                fontFamily = NotoNaskhArabicFamily,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.secondary,
+                                text = "Settings",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
                             )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "جنرل، پلے بیک، ڈیکوڈر، اپ ڈیٹس اور ڈائیگناسٹکس",
+                            fontFamily = NotoNaskhArabicFamily,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Category Filter Chips
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SettingsCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat.label, maxLines = 1, softWrap = false) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_cat_${cat.name.lowercase()}"),
+                    )
+                }
+            }
+        }
+
+        // General Settings: Hidden Files, Resume, Storage
+        if (showGeneral) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_general_card"),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Visibility, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("General", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "جنرل سیٹنگز اور خفیہ فائلیں",
+                                    fontFamily = NotoNaskhArabicFamily,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Show hidden files", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (playbackPrefs.showHiddenFiles) {
+                                        "Dot-files and hidden folders included • خفیہ فائلیں شامل"
+                                    } else {
+                                        "Hides files/folders starting with \".\" • خفیہ فائلیں چھپی ہیں"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (playbackPrefs.showHiddenFiles) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = playbackPrefs.showHiddenFiles,
+                                onCheckedChange = onToggleShowHiddenFiles,
+                                modifier = Modifier.testTag("switch_show_hidden_files"),
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HealthAndSafety,
+                                contentDescription = null,
+                                tint = if (safeModeEnabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Safe Mode (Crash-Loop Guard)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (safeModeEnabled) {
+                                        "ON — Live Pill, Visualizer, Crossfade, Boost >100%, Voice Clarity & Night Mode are disabled."
+                                    } else {
+                                        "OFF — All effects active. Turns on automatically if a crash happens."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (safeModeEnabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = safeModeEnabled,
+                                onCheckedChange = onToggleSafeMode,
+                                modifier = Modifier.testTag("switch_safe_mode"),
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Resume Playback", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Continue videos from your last watched position",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = resumeEnabled, onCheckedChange = onToggleResume)
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text("Default Speed (up to 4×)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            Text("%.2fx".format(defaultSpeed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(
+                            value = defaultSpeed,
+                            onValueChange = onDefaultSpeedChange,
+                            valueRange = 0.25f..4.0f,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onOpenFile,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Local File (No Permission Needed)")
+                        }
+                    }
+                }
+            }
+        }
+
+
+
+        // Video Decoder Mode (HW+ Auto / HW / SW) + Player HUD Style
+        if (showPlayback) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_decoder_hud_card"),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Video Decoder & HUD Style", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "SW / HW ڈیکوڈر اور والیوم/برائٹنس اسٹائل",
+                                    fontFamily = NotoNaskhArabicFamily,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("Decoder Mode", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DecoderMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = playbackPrefs.decoderMode == mode,
+                                    onClick = { onSelectDecoderMode(mode) },
+                                    label = { Text(mode.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("decoder_chip_${mode.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = when (playbackPrefs.decoderMode) {
+                                DecoderMode.AUTO -> "Prefers hardware decoding with automatic software fallback."
+                                DecoderMode.HARDWARE -> "Maximum battery efficiency & 4K smoothness using GPU codecs."
+                                DecoderMode.SOFTWARE -> "Uses software video decoders first (best compatibility for rare codecs)."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Tune, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Volume & Brightness HUD Style", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            HudStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = playbackPrefs.hudStyle == style,
+                                    onClick = { onSelectHudStyle(style) },
+                                    label = { Text(style.label, maxLines = 1, softWrap = false) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("hud_style_chip_${style.name.lowercase()}"),
+                                )
+                            }
                         }
                     }
                 }
@@ -187,6 +498,7 @@ fun SettingsScreen(
         }
 
         // 1. Advanced Playback Settings: Play with other apps, Gapless, Crossfade (1s-12s)
+        if (showPlayback) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -386,8 +698,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // 2. Live Pill / Notch Media Indicator (In-App + System Android 16+ Live Updates)
+        if (showPlayback) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -487,8 +801,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // Real-Time Audio Waveform Visualizer Settings
+        if (showAppearance) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -590,8 +906,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // 4 Islamic & Classic Theme Switcher Cards
+        if (showAppearance) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -667,8 +985,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // Custom Gesture, Tap Mode & Speed Controls
+        if (showPlayback) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -747,8 +1067,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // Private Vault Security Settings
+        if (showGeneral) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -799,8 +1121,10 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         // Subtitle Defaults & Live Preview
+        if (showAppearance) {
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -855,85 +1179,331 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
-        // Playback Preferences & Zero-Permission File Opener
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.PlayCircleOutline, null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Playback & Storage", style = MaterialTheme.typography.titleMedium)
+        // Updates, Privacy Policy & About Cards
+        if (showInfo) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_updates_card"),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Check for Updates", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "نئے ورژن کی خودکار چیکنگ اور اپ ڈیٹس",
+                                    fontFamily = NotoNaskhArabicFamily,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Auto-check on launch", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (playbackPrefs.updateManifestUrl.isBlank()) {
+                                        "Set an HTTPS JSON update feed URL below to enable auto-detection."
+                                    } else {
+                                        "Checks automatically when opening VeloPlay"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = playbackPrefs.autoCheckUpdates,
+                                onCheckedChange = onToggleAutoCheckUpdates,
+                                modifier = Modifier.testTag("switch_auto_check_updates"),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val statusText = when (updateState) {
+                            is UpdateCheckResult.Idle -> "Current version: ${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})"
+                            is UpdateCheckResult.NoUrlConfigured -> "No update server URL configured yet."
+                            is UpdateCheckResult.Checking -> "Checking for updates..."
+                            is UpdateCheckResult.UpToDate -> "You are up to date (${updateState.currentVersionName})."
+                            is UpdateCheckResult.UpdateAvailable -> "New version available: ${updateState.latestVersionName}!"
+                            is UpdateCheckResult.Error -> updateState.message
+                        }
+                        val statusColor = when (updateState) {
+                            is UpdateCheckResult.UpdateAvailable -> MaterialTheme.colorScheme.primary
+                            is UpdateCheckResult.Error -> MaterialTheme.colorScheme.error
+                            is UpdateCheckResult.UpToDate -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor)
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { onCheckForUpdates(null) },
+                                enabled = updateState !is UpdateCheckResult.Checking,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_check_for_updates"),
+                            ) {
+                                if (updateState is UpdateCheckResult.Checking) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text("Check Now")
+                            }
+                            OutlinedButton(
+                                onClick = { showUpdateUrlDialog = true },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text("Feed URL")
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(12.dp))
+                }
+            }
+
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    onClick = { showPrivacyDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_privacy_policy_card"),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(Icons.Rounded.Policy, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Resume Playback", style = MaterialTheme.typography.titleSmall)
+                            Text("Privacy Policy", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Continue videos from your last watched position",
+                                "100% offline-friendly • Zero tracking • Local media only",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(checked = resumeEnabled, onCheckedChange = onToggleResume)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text("Default Speed (up to 4×)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        Text("%.2fx".format(defaultSpeed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Slider(
-                        value = defaultSpeed,
-                        onValueChange = onDefaultSpeedChange,
-                        valueRange = 0.25f..4.0f,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onOpenFile,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open Local File (No Permission Needed)")
+                        Text("Read", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
-        }
 
-        // About Card
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Info, null, tint = MaterialTheme.colorScheme.secondary)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("VeloPlay v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Real-time PCM Waveform • 300% Boost • 10-Band EQ • Private Vault",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.img_veloplay_logo),
+                            contentDescription = "VeloPlay Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp)),
                         )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "VeloPlay v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "HW+/SW Decoder • 300% Boost • 10-Band EQ • Video→Audio • Private Vault",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                val diag = diagnosticsSnapshot
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_diagnostics_card"),
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.BugReport, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Diagnostics & Self-Test", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Device, permissions, signing cert SHA-256 & playback test",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (diag != null) {
+                            DiagnosticRow("App Version", "${diag.appVersionName} (Code ${diag.appVersionCode})")
+                            DiagnosticRow("Android / API", "Android ${diag.androidVersion} (API ${diag.apiLevel})")
+                            DiagnosticRow("Device Model", diag.deviceModel)
+                            DiagnosticRow("Safe Mode", if (diag.safeModeEnabled) "ON" else "OFF")
+                            DiagnosticRow("Media Permissions", diag.grantedMediaPermissions)
+                            DiagnosticRow("Notification Permission", diag.notificationPermissionState)
+                            DiagnosticRow("Promoted Notifications", diag.promotedNotificationsAllowed)
+                            DiagnosticRow("Media3 / ExoPlayer", diag.media3Version)
+                            DiagnosticRow("Library Items", "${diag.totalLibraryItems} (${diag.videoCount} videos, ${diag.audioCount} audio)")
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Signing Certificate SHA-256",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = diag.signingCertSha256,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 10.dp),
+                            )
+                        }
+
+                        val selfTestText = when (selfTestState) {
+                            is SelfTestState.Idle -> null
+                            is SelfTestState.Running -> "Testing \"${selfTestState.trackTitle}\" for 3 seconds…"
+                            is SelfTestState.Success -> selfTestState.message
+                            is SelfTestState.Error -> selfTestState.message
+                        }
+                        if (selfTestText != null) {
+                            val testColor = when (selfTestState) {
+                                is SelfTestState.Success -> MaterialTheme.colorScheme.primary
+                                is SelfTestState.Error -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.secondary
+                            }
+                            Surface(
+                                color = testColor.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
+                            ) {
+                                Text(
+                                    text = selfTestText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = testColor,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onRunPlaybackSelfTest,
+                                enabled = selfTestState !is SelfTestState.Running,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_test_playback"),
+                            ) {
+                                if (selfTestState is SelfTestState.Running) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Test playback", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val crashText = DiagnosticsHelper.readLastCrashText(context)
+                                    val report = diag?.buildReportText(crashText)
+                                        ?: "Diagnostics unavailable\n\nLast Crash:\n${crashText ?: "None"}"
+                                    clipboardManager.setText(AnnotatedString(report))
+                                    onCopyDiagnosticsReport(report)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_copy_diagnostics"),
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy report", maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+    }
+
+    if (showUpdateUrlDialog) {
+        UpdateUrlConfigDialog(
+            currentUrl = playbackPrefs.updateManifestUrl,
+            onSave = onSaveUpdateUrl,
+            onSaveAndCheck = { url ->
+                showUpdateUrlDialog = false
+                onSaveUpdateUrl(url)
+                onCheckForUpdates(url)
+            },
+            onDismiss = { showUpdateUrlDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.46f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(0.54f),
+        )
     }
 }

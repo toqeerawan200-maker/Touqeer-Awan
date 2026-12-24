@@ -56,15 +56,19 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingMediaIntent(intent)
+        runCatching {
+            setIntent(intent)
+            handleIncomingMediaIntent(intent)
+        }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val state = viewModel.playbackState.value
-        if (!viewModel.isRequestingPermission && state.isVideoSurfaceOpen && state.isPlaying && !state.isAudioOnlyMode) {
-            enterVideoPipMode()
+        runCatching {
+            val state = viewModel.playbackState.value
+            if (!viewModel.isRequestingPermission && state.isVideoSurfaceOpen && state.isPlaying && !state.isAudioOnlyMode) {
+                enterVideoPipMode()
+            }
         }
     }
 
@@ -95,31 +99,35 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val state = viewModel.playbackState.value
-        val isPlayerActive = state.isVideoSurfaceOpen || state.isAudioSheetOpen
-        val hudEnabled = viewModel.playbackPreferences.value.customVolumeHudEnabled
-        if (hudEnabled && isPlayerActive) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        viewModel.onHardwareVolumeKey(this, delta = 1)
+        val handled = runCatching {
+            val state = viewModel.playbackState.value
+            val isPlayerActive = state.isVideoSurfaceOpen || state.isAudioSheetOpen
+            val hudEnabled = viewModel.playbackPreferences.value.customVolumeHudEnabled
+            if (hudEnabled && isPlayerActive) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_VOLUME_UP -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            viewModel.onHardwareVolumeKey(this, delta = 1)
+                        }
+                        return@runCatching true
                     }
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        viewModel.onHardwareVolumeKey(this, delta = -1)
+                    KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            viewModel.onHardwareVolumeKey(this, delta = -1)
+                        }
+                        return@runCatching true
                     }
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_MUTE -> {
-                    if (event.action == KeyEvent.ACTION_DOWN) {
-                        viewModel.toggleCustomVolumeMute(this)
+                    KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            viewModel.toggleCustomVolumeMute(this)
+                        }
+                        return@runCatching true
                     }
-                    return true
                 }
             }
-        }
+            false
+        }.getOrDefault(false)
+        if (handled) return true
         return super.dispatchKeyEvent(event)
     }
 

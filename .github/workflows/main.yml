@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout code
@@ -24,28 +24,30 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # app/build.gradle.kts expects the keystore at ${rootDir}/debug.keystore,
-      # which is the repository root ($GITHUB_WORKSPACE). It must exist BEFORE the build.
-      - name: Generate debug keystore if missing
+      # The SAME keystore (stored as text in debug.keystore.b64) is restored on every
+      # build, so every APK has the same signature and installs as an update
+      # over the previous version without uninstalling.
+      - name: Restore fixed debug keystore
         run: |
-          KS="$GITHUB_WORKSPACE/debug.keystore"
-          if [ ! -f "$KS" ]; then
-            keytool -genkeypair -v \
-              -keystore "$KS" \
-              -storepass android -keypass android \
-              -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          ls -l "$KS"
+          base64 -d debug.keystore.b64 > "$GITHUB_WORKSPACE/debug.keystore"
+          keytool -list -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android | grep -i -E "fingerprint|androiddebugkey"
 
-      - name: Assemble Debug APK
+      # Fast build = R8 + non-debuggable (much quicker app). Same signing key as debug.
+      - name: Assemble Fast APK
+        id: fast
+        continue-on-error: true
+        run: ./gradlew assembleFast --stacktrace
+
+      # Safety net: if the fast build fails, build the normal debug APK instead.
+      - name: Assemble Debug APK (fallback)
+        if: steps.fast.outcome == 'failure'
         run: ./gradlew assembleDebug -x processDebugGoogleServices --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Media-Player-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            app/build/outputs/apk/fast/*.apk
+            app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          

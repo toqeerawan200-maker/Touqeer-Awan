@@ -1,24 +1,23 @@
 # VeloPlay ART Baseline Profile
 # Hot startup, main library browsing, and playback initiation paths
+# NOTE: wildcard rules must be written as Class;->**(**)** (the "(" part is required)
 HSPLcom/example/VeloPlayApp;-><init>()V
 HSPLcom/example/VeloPlayApp;->onCreate()V
 HSPLcom/example/VeloPlayApp;->newImageLoader()Lcoil/ImageLoader;
 HSPLcom/example/AppContainer;-><init>(Landroid/app/Application;)V
 HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
-HSPLcom/example/ui/VeloPlayRootKt;->VeloPlayRoot**
+HSPLcom/example/ui/VeloPlayRootKt;->**(**)**
 HSPLcom/example/ui/MainViewModel;-><init>(Lcom/example/AppContainer;)V
-HSPLcom/example/ui/screens/VideosScreenKt;->VideosScreen**
-HSPLcom/example/ui/screens/MusicScreenKt;->MusicScreen**
-HSPLcom/example/ui/screens/VideoPlayerScreenKt;->VideoPlayerScreen**
-HSPLcom/example/ui/screens/AudioPlayerSheetKt;->AudioPlayerSheet**
-HSPLcom/example/ui/screens/SettingsScreenKt;->SettingsScreen**
-HSPLcom/example/player/PlayerController;-><init>**
-HSPLcom/example/player/PlayerController;->playQueue**
+HSPLcom/example/ui/screens/VideosScreenKt;->**(**)**
+HSPLcom/example/ui/screens/MusicScreenKt;->**(**)**
+HSPLcom/example/ui/screens/VideoPlayerScreenKt;->**(**)**
+HSPLcom/example/ui/screens/AudioPlayerSheetKt;->**(**)**
+HSPLcom/example/ui/screens/SettingsScreenKt;->**(**)**
+HSPLcom/example/player/PlayerController;->**(**)**
 HSPLcom/example/player/PlaybackService;->onCreate()V
 HSPLcom/example/player/BoostAudioProcessor;->queueInput(Ljava/nio/ByteBuffer;)V
 HSPLcom/example/player/AudioSpectrumAnalyzer;->maybeEmitFrame()V
-HSPLcom/example/player/LivePillNotificationManager;->update**
-HSPLcom/example/data/repository/MediaStoreScanner;->scanVideosChunked**
-HSPLcom/example/data/repository/MediaStoreScanner;->scanAudioChunked**
+HSPLcom/example/player/LivePillNotificationManager;->**(**)**
+HSPLcom/example/data/repository/MediaStoreScanner;->**(**)**
 HSPLcom/example/data/local/AppDatabase$Companion;->getInstance(Landroid/content/Context;)Lcom/example/data/local/AppDatabase;
 HSPLcom/example/data/local/SettingsStore;-><init>(Landroid/content/Context;)V

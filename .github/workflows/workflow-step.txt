@@ -1,5 +1,0 @@
-      - name: Restore fixed debug keystore
-        run: |
-          base64 -d debug.keystore.b64 > debug.keystore
-          mkdir -p app && cp debug.keystore app/debug.keystore
-          keytool -list -keystore debug.keystore -storepass android | grep -i -E "fingerprint|androiddebugkey"

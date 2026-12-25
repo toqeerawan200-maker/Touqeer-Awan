@@ -7,6 +7,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.FontSizeScale
+
+val InterFamily = FontFamily(
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold),
+)
 
 val SpaceGroteskFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
@@ -35,81 +43,99 @@ val NotoNaskhArabicFamily = FontFamily(
     Font(R.font.noto_naskh_arabic, FontWeight.Bold),
 )
 
-val VeloTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = SpaceGroteskFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 19.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSansFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = JetBrainsMonoFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 10.sp,
-        lineHeight = 13.sp,
-        letterSpacing = 0.3.sp,
-    ),
-)
+fun buildVeloTypography(
+    fontScale: FontSizeScale = FontSizeScale.DEFAULT,
+    boldText: Boolean = true,
+    useArabicScript: Boolean = false,
+): Typography {
+    val s = fontScale.scale
+    val displayFamily = if (useArabicScript) NotoNaskhArabicFamily else InterFamily
+    val bodyFamily = if (useArabicScript) NotoNaskhArabicFamily else InterFamily
+    val monoFamily = if (useArabicScript) NotoNaskhArabicFamily else JetBrainsMonoFamily
+
+    val wRegular = if (boldText) FontWeight.Medium else FontWeight.Normal
+    val wMedium = if (boldText) FontWeight.SemiBold else FontWeight.Medium
+    val wSemi = if (boldText) FontWeight.Bold else FontWeight.SemiBold
+    val wBold = FontWeight.Bold
+
+    return Typography(
+        displaySmall = TextStyle(
+            fontFamily = displayFamily,
+            fontWeight = wBold,
+            fontSize = (32f * s).sp,
+            lineHeight = (38f * s).sp,
+            letterSpacing = (-0.5).sp,
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = displayFamily,
+            fontWeight = wBold,
+            fontSize = (26f * s).sp,
+            lineHeight = (32f * s).sp,
+            letterSpacing = (-0.3).sp,
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = displayFamily,
+            fontWeight = wBold,
+            fontSize = (22f * s).sp,
+            lineHeight = (28f * s).sp,
+        ),
+        titleLarge = TextStyle(
+            fontFamily = displayFamily,
+            fontWeight = wBold,
+            fontSize = (19f * s).sp,
+            lineHeight = (25f * s).sp,
+        ),
+        titleMedium = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wSemi,
+            fontSize = (16f * s).sp,
+            lineHeight = (22f * s).sp,
+        ),
+        titleSmall = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wSemi,
+            fontSize = (14f * s).sp,
+            lineHeight = (20f * s).sp,
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wRegular,
+            fontSize = (15.5f * s).sp,
+            lineHeight = (22.5f * s).sp,
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wRegular,
+            fontSize = (13.5f * s).sp,
+            lineHeight = (19.5f * s).sp,
+        ),
+        bodySmall = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wRegular,
+            fontSize = (12f * s).sp,
+            lineHeight = (17f * s).sp,
+        ),
+        labelLarge = TextStyle(
+            fontFamily = bodyFamily,
+            fontWeight = wSemi,
+            fontSize = (14f * s).sp,
+            lineHeight = (19f * s).sp,
+        ),
+        labelMedium = TextStyle(
+            fontFamily = monoFamily,
+            fontWeight = wMedium,
+            fontSize = (11.5f * s).sp,
+            lineHeight = (15f * s).sp,
+            letterSpacing = 0.2.sp,
+        ),
+        labelSmall = TextStyle(
+            fontFamily = monoFamily,
+            fontWeight = wMedium,
+            fontSize = (10.5f * s).sp,
+            lineHeight = (13.5f * s).sp,
+            letterSpacing = 0.3.sp,
+        ),
+    )
+}
+
+val VeloTypography = buildVeloTypography()

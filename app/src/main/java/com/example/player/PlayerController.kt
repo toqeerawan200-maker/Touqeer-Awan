@@ -57,6 +57,15 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 @Immutable
+data class PlaybackPositionState(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+@Immutable
 data class PlaybackUiState(
     val currentItem: MediaItemData? = null,
     val queue: List<MediaItemData> = emptyList(),
@@ -89,6 +98,12 @@ data class PlaybackUiState(
     val isCrossfading: Boolean = false,
     val crossfadeStatus: String = "Off",
     val errorMessage: String? = null,
+    val isCurrentVideoHdr: Boolean = false,
+    val hdrFormatLabel: String? = null,
+    val activeVideoCodec: String? = null,
+    val activeAudioCodec: String? = null,
+    val activeBitrateKbps: Int = 0,
+    val audioDisabledForCompat: Boolean = false,
 ) {
     val hasActiveMedia: Boolean get() = currentItem != null
     val isAbLoopActive: Boolean get() = abStartMs != null && abEndMs != null && abEndMs > abStartMs
@@ -107,14 +122,14 @@ class PlayerController(
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
         Log.e(TAG, "Unhandled playback coroutine exception", throwable)
+        DiagnosticsHelper.recordPlaybackError("${throwable.javaClass.simpleName}: ${throwable.localizedMessage ?: "unknown"}")
         _uiState.update {
             it.copy(
                 isPlaying = false,
                 isBuffering = false,
                 isVideoSurfaceOpen = false,
                 isAudioSheetOpen = false,
-                errorMessage = throwable.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
-                    ?: "Playback error occurred. Please try again.",
+                errorMessage = "Playback could not continue. Please try again.",
             )
         }
     }
@@ -130,9 +145,15 @@ class PlayerController(
     val playerInstance: StateFlow<Player?> = _playerInstance.asStateFlow()
 
     var onDecoderModeRequested: ((DecoderMode) -> Unit)? = null
+    var onPlaybackItemStarted: ((MediaItemData) -> Unit)? = null
+    var onLookupSavedSpeed: (suspend (String) -> Float?)? = null
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    // Lightweight position flow so list screens never recompose on playback ticks
+    private val _positionState = MutableStateFlow(PlaybackPositionState())
+    val positionState: StateFlow<PlaybackPositionState> = _positionState.asStateFlow()
 
     val visualizerFrames: StateFlow<VisualizerFrame> = audioFxEngine.visualizerFrames
 
@@ -145,12 +166,15 @@ class PlayerController(
     private var pendingAction: ((Player) -> Unit)? = null
     private var lastSavedPosMs: Long = -1L
     private var lastNotifUpdateMs: Long = 0L
+    private var lastUiPosPushMs: Long = 0L
     private var activePrefs: PlaybackPreferences = PlaybackPreferences()
     private var crossfadeArmedForIndex: Int = -1
     private var isPerformingGapPause: Boolean = false
     private var rawExternalSubUri: Uri? = null
     private var rawExternalSubLabel: String? = null
     private var subtitleSyncJob: Job? = null
+    private var swFallbackTriedForUri: String? = null
+    private var audioDisableTriedForUri: String? = null
 
     // Full source list + sliding window bounds (max 100 items sent to ExoPlayer / Binder IPC)
     private var fullLibraryQueue: List<MediaItemData> = emptyList()
@@ -279,8 +303,49 @@ class PlayerController(
             try {
                 val subtitleList = mutableListOf<SubtitleTrackInfo>()
                 val audioList = mutableListOf<AudioTrackInfo>()
+                var isHdr = false
+                var hdrLabel: String? = null
+                var videoCodec: String? = null
+                var audioCodec: String? = null
+                var totalBitrateBps = 0
+
                 tracks.groups.forEachIndexed { groupIdx, group ->
                     when (group.type) {
+                        C.TRACK_TYPE_VIDEO -> {
+                            for (trackIdx in 0 until group.length) {
+                                val format = group.getTrackFormat(trackIdx)
+                                if (group.isTrackSelected(trackIdx) || videoCodec == null) {
+                                    videoCodec = format.sampleMimeType
+                                        ?.substringAfter("/")
+                                        ?.uppercase()
+                                        ?: format.codecs
+                                    if (format.bitrate > 0) totalBitrateBps += format.bitrate
+                                    val colorInfo = format.colorInfo
+                                    val isDv = format.sampleMimeType?.contains("dolby-vision", true) == true ||
+                                        format.codecs?.startsWith("dvhe", true) == true ||
+                                        format.codecs?.startsWith("dvh1", true) == true
+                                    val transfer = colorInfo?.colorTransfer ?: androidx.media3.common.Format.NO_VALUE
+                                    when {
+                                        isDv -> {
+                                            isHdr = true
+                                            hdrLabel = "Dolby Vision"
+                                        }
+                                        transfer == C.COLOR_TRANSFER_ST2084 -> {
+                                            isHdr = true
+                                            hdrLabel = "HDR10"
+                                        }
+                                        transfer == C.COLOR_TRANSFER_HLG -> {
+                                            isHdr = true
+                                            hdrLabel = "HLG"
+                                        }
+                                        colorInfo != null && androidx.media3.common.ColorInfo.isTransferHdr(colorInfo) -> {
+                                            isHdr = true
+                                            hdrLabel = "HDR"
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         C.TRACK_TYPE_TEXT -> {
                             for (trackIdx in 0 until group.length) {
                                 val format = group.getTrackFormat(trackIdx)
@@ -303,6 +368,13 @@ class PlayerController(
                         C.TRACK_TYPE_AUDIO -> {
                             for (trackIdx in 0 until group.length) {
                                 val format = group.getTrackFormat(trackIdx)
+                                if (group.isTrackSelected(trackIdx) || audioCodec == null) {
+                                    audioCodec = format.sampleMimeType
+                                        ?.substringAfter("/")
+                                        ?.uppercase()
+                                        ?: format.codecs
+                                    if (format.bitrate > 0) totalBitrateBps += format.bitrate
+                                }
                                 val lang = format.language
                                 val chLabel = when (format.channelCount) {
                                     1 -> "Mono"
@@ -329,7 +401,17 @@ class PlayerController(
                         }
                     }
                 }
-                _uiState.update { it.copy(subtitleTracks = subtitleList, audioTracks = audioList) }
+                _uiState.update {
+                    it.copy(
+                        subtitleTracks = subtitleList,
+                        audioTracks = audioList,
+                        isCurrentVideoHdr = isHdr,
+                        hdrFormatLabel = hdrLabel,
+                        activeVideoCodec = videoCodec ?: it.activeVideoCodec,
+                        activeAudioCodec = audioCodec ?: it.activeAudioCodec,
+                        activeBitrateKbps = if (totalBitrateBps > 0) totalBitrateBps / 1000 else it.activeBitrateKbps,
+                    )
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "onTracksChanged error", t)
             }
@@ -337,20 +419,81 @@ class PlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             try {
+                val currentUri = _uiState.value.currentItem?.uri
+                val exactDetail = "${error.errorCodeName}: ${error.localizedMessage ?: error.message ?: "unknown"} (cause=${error.cause?.javaClass?.simpleName}: ${error.cause?.message})"
+                DiagnosticsHelper.recordPlaybackError("${_uiState.value.currentItem?.title ?: "Media"} → $exactDetail")
+
                 val isPermissionError = hasCauseOfType<SecurityException>(error)
+                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                val isAudioInitError = error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+                    (error.message?.contains("audio", ignoreCase = true) == true && isDecoderError)
+
+                val player = activePlayer()
+
+                // 1) Auto-retry once with Software Decoder on codec errors
+                if (isDecoderError && !isPermissionError && currentUri != null &&
+                    swFallbackTriedForUri != currentUri && activePrefs.decoderMode != DecoderMode.SOFTWARE
+                ) {
+                    swFallbackTriedForUri = currentUri
+                    onDecoderModeRequested?.invoke(DecoderMode.SOFTWARE)
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = true,
+                            errorMessage = "Codec error — retrying with Software Decoder (SW)…",
+                        )
+                    }
+                    runCatching {
+                        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                        player?.prepare()
+                        if (pos > 0L) player?.seekTo(pos)
+                        player?.playWhenReady = true
+                    }
+                    return
+                }
+
+                // 2) Auto-retry silently (video only) if audio codec (DTS/AC3/TrueHD) is unsupported
+                if (isAudioInitError && !isPermissionError && currentUri != null &&
+                    audioDisableTriedForUri != currentUri &&
+                    _uiState.value.currentItem?.kind == MediaKind.VIDEO && player != null
+                ) {
+                    audioDisableTriedForUri = currentUri
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = true,
+                            audioDisabledForCompat = true,
+                            errorMessage = "Unsupported audio codec — playing video without audio.",
+                        )
+                    }
+                    runCatching {
+                        player.trackSelectionParameters = player.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                            .build()
+                        player.prepare()
+                        player.playWhenReady = true
+                    }
+                    return
+                }
+
                 val friendlyMessage = when {
                     isPermissionError -> "Permission denied for this file. Please re-grant media access."
                     error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
                         "File not found or was moved."
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ->
-                        "Codec error playing this file. Try switching HW/SW decoder."
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ->
+                        "Corrupt or unsupported file format."
+                    isDecoderError ->
+                        "Codec error playing this file. Check Diagnostics for details."
                     else -> error.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: "Unable to play this media file."
                 }
-                Log.e(TAG, "Player error (${error.errorCodeName}): $friendlyMessage", error)
+                Log.e(TAG, "Player error ($exactDetail)", error)
 
-                val player = activePlayer()
                 consecutiveErrorCount++
                 val maxSkips = minOf(MAX_CONSECUTIVE_ERRORS, _uiState.value.queue.size.coerceAtLeast(1))
                 val canSkip = player != null &&
@@ -477,11 +620,12 @@ class PlayerController(
                             runCatching { action(controller) }
                                 .onFailure { err ->
                                     Log.e(TAG, "Pending player action failed", err)
+                                    DiagnosticsHelper.recordPlaybackError("${err.javaClass.simpleName}: ${err.localizedMessage ?: "unknown"}")
                                     _uiState.update {
                                         it.copy(
                                             isPlaying = false,
                                             isBuffering = false,
-                                            errorMessage = err.localizedMessage ?: "Playback failed to start.",
+                                            errorMessage = "Unable to start playback. Please tap again.",
                                         )
                                     }
                                 }
@@ -575,6 +719,7 @@ class PlayerController(
                 action(player)
             } catch (t: Throwable) {
                 Log.e(TAG, "Player action failed", t)
+                DiagnosticsHelper.recordPlaybackError("${t.javaClass.simpleName}: ${t.localizedMessage ?: "unknown"}")
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
@@ -582,7 +727,7 @@ class PlayerController(
                         errorMessage = if (hasCauseOfType<SecurityException>(t)) {
                             "Permission denied for this media file."
                         } else {
-                            t.localizedMessage ?: "Unable to complete playback action."
+                            "Unable to complete playback action."
                         },
                     )
                 }
@@ -619,81 +764,51 @@ class PlayerController(
         try {
             if (items.isEmpty()) return
             val clampedRawIdx = startIndex.coerceIn(0, items.lastIndex)
-            val requestedTarget = items[clampedRawIdx]
-
-            // Filter out blank/unparseable URIs before building playback window
-            val validItems = ArrayList<MediaItemData>(items.size)
-            var adjustedStart = 0
-            for (i in items.indices) {
-                val candidate = items[i]
-                if (!isValidItem(candidate)) continue
-                if (i == clampedRawIdx) adjustedStart = validItems.size
-                validItems.add(candidate)
-            }
-            if (validItems.isEmpty()) {
-                _uiState.update {
-                    it.copy(
-                        isPlaying = false,
-                        isBuffering = false,
-                        errorMessage = "Selected item has an invalid media URI.",
-                    )
-                }
-                return
-            }
-
-            val safeIdx = adjustedStart.coerceIn(0, validItems.lastIndex)
-            val targetItem = if (isValidItem(requestedTarget) && validItems.getOrNull(safeIdx)?.uri == requestedTarget.uri) {
-                requestedTarget
-            } else {
-                validItems[safeIdx]
-            }
-
-            // Build sliding window of at most 100 items (±50 around tapped index)
-            val winStart = (safeIdx - WINDOW_RADIUS).coerceAtLeast(0)
-            val winEnd = (winStart + MAX_WINDOW_SIZE).coerceAtMost(validItems.size)
-            val windowStartAdjusted = (winEnd - MAX_WINDOW_SIZE).coerceAtLeast(0)
-            val windowItems = validItems.subList(windowStartAdjusted, winEnd).toList()
-            val windowStartIndex = (safeIdx - windowStartAdjusted).coerceIn(0, windowItems.lastIndex)
-
-            fullLibraryQueue = validItems
-            windowStartIdx = windowStartAdjusted
-            windowEndIdxExclusive = winEnd
-            consecutiveErrorCount = 0
+            val targetPreview = items[clampedRawIdx]
 
             saveCurrentProgressNow()
             activePlayJob?.cancel()
             extendWindowJob?.cancel()
+            consecutiveErrorCount = 0
 
+            // Immediately reflect the tapped item in UI without blocking Main thread
             _uiState.update {
                 it.copy(
-                    queue = windowItems,
-                    currentIndex = windowStartIndex,
-                    currentItem = targetItem,
-                    durationMs = targetItem.durationMs,
+                    currentItem = targetPreview,
+                    durationMs = targetPreview.durationMs,
                     positionMs = 0L,
                     isVideoSurfaceOpen = openVideoFullscreen,
                     isFloatingPopupOpen = false,
                     isAudioSheetOpen = openAudioSheet,
-                    isAudioOnlyMode = !openVideoFullscreen && targetItem.kind == MediaKind.VIDEO,
+                    isAudioOnlyMode = !openVideoFullscreen && targetPreview.kind == MediaKind.VIDEO,
                     subtitleTracks = emptyList(),
                     subtitleSettings = it.subtitleSettings.copy(externalUri = null, externalLabel = null),
                     errorMessage = null,
+                    isBuffering = true,
                 )
             }
 
             activePlayJob = scope.launch {
                 try {
-                    val resumeEnabled = runCatching { repository.resumeEnabled.first() }.getOrDefault(true)
-                    val savedPos = if (resumeEnabled && targetItem.kind == MediaKind.VIDEO) {
-                        runCatching { repository.getSavedPosition(targetItem.uri) }.getOrDefault(0L)
-                    } else 0L
-                    val defaultSpeed = runCatching { repository.defaultSpeed.first() }
-                        .getOrDefault(1.0f)
-                        .takeIf { it.isFinite() }
-                        ?.coerceIn(0.25f, 4.0f) ?: 1.0f
+                    // Filter, slice 100-item window, and parse Media3 URIs entirely on Dispatchers.Default
+                    val prepared = withContext(Dispatchers.Default) {
+                        val validItems = ArrayList<MediaItemData>(items.size)
+                        var adjustedStart = 0
+                        for (i in items.indices) {
+                            val candidate = items[i]
+                            if (!isValidItem(candidate)) continue
+                            if (i == clampedRawIdx) adjustedStart = validItems.size
+                            validItems.add(candidate)
+                        }
+                        if (validItems.isEmpty()) return@withContext null
 
-                    // Map window items off Main thread so tapping never blocks UI or overflows Binder IPC
-                    val mappedResult = withContext(Dispatchers.Default) {
+                        val safeIdx = adjustedStart.coerceIn(0, validItems.lastIndex)
+                        val winStart = (safeIdx - WINDOW_RADIUS).coerceAtLeast(0)
+                        val winEnd = (winStart + MAX_WINDOW_SIZE).coerceAtMost(validItems.size)
+                        val windowStartAdjusted = (winEnd - MAX_WINDOW_SIZE).coerceAtLeast(0)
+                        val windowItems = validItems.subList(windowStartAdjusted, winEnd).toList()
+                        val windowStartIndex = (safeIdx - windowStartAdjusted).coerceIn(0, windowItems.lastIndex)
+
                         val mappedItems = ArrayList<MediaItem>(windowItems.size)
                         val cleanWindow = ArrayList<MediaItemData>(windowItems.size)
                         var mappedStart = 0
@@ -704,35 +819,65 @@ class PlayerController(
                             mappedItems.add(m3)
                             cleanWindow.add(data)
                         }
-                        Triple(cleanWindow, mappedItems, mappedStart)
+                        if (mappedItems.isEmpty()) return@withContext null
+
+                        val targetItem = cleanWindow.getOrNull(mappedStart) ?: validItems[safeIdx]
+                        PreparedQueue(
+                            validItems = validItems,
+                            windowStartAdjusted = windowStartAdjusted,
+                            windowEndExclusive = winEnd,
+                            cleanWindow = cleanWindow,
+                            mediaItems = mappedItems,
+                            startIdx = mappedStart.coerceIn(0, mappedItems.lastIndex),
+                            targetItem = targetItem,
+                        )
                     }
 
-                    val (cleanWindow, mediaItems, mappedStartIdx) = mappedResult
-                    if (mediaItems.isEmpty()) {
+                    if (prepared == null) {
                         _uiState.update {
                             it.copy(
                                 isPlaying = false,
                                 isBuffering = false,
                                 isVideoSurfaceOpen = false,
                                 isAudioSheetOpen = false,
-                                errorMessage = "No playable media items found.",
+                                errorMessage = "Unable to open this media file.",
                             )
                         }
                         return@launch
                     }
 
-                    val finalStartIdx = mappedStartIdx.coerceIn(0, mediaItems.lastIndex)
+                    // All DataStore / Room reads execute strictly on Dispatchers.IO
+                    val ioParams = withContext(Dispatchers.IO) {
+                        val resumeEnabled = runCatching { repository.resumeEnabled.first() }.getOrDefault(true)
+                        val savedPos = if (resumeEnabled && prepared.targetItem.kind == MediaKind.VIDEO) {
+                            runCatching { repository.getSavedPosition(prepared.targetItem.uri) }.getOrDefault(0L)
+                        } else 0L
+                        val rememberedSpeed = runCatching { onLookupSavedSpeed?.invoke(prepared.targetItem.uri) }.getOrNull()
+                        val defaultSpeed = rememberedSpeed
+                            ?: runCatching { repository.defaultSpeed.first() }.getOrDefault(1.0f)
+                        val safeSpeed = defaultSpeed.takeIf { it.isFinite() }?.coerceIn(0.25f, 4.0f) ?: 1.0f
+                        savedPos to safeSpeed
+                    }
+
+                    fullLibraryQueue = prepared.validItems
+                    windowStartIdx = prepared.windowStartAdjusted
+                    windowEndIdxExclusive = prepared.windowEndExclusive
+
                     _uiState.update {
                         it.copy(
-                            queue = cleanWindow,
-                            currentIndex = finalStartIdx,
-                            currentItem = cleanWindow.getOrNull(finalStartIdx) ?: it.currentItem,
+                            queue = prepared.cleanWindow,
+                            currentIndex = prepared.startIdx,
+                            currentItem = prepared.targetItem,
+                            durationMs = prepared.targetItem.durationMs,
+                            positionMs = ioParams.first,
                         )
                     }
 
+                    runCatching { onPlaybackItemStarted?.invoke(prepared.targetItem) }
+
                     withPlayer { player ->
-                        player.setMediaItems(mediaItems, finalStartIdx, savedPos.coerceAtLeast(0L))
-                        player.setPlaybackSpeed(defaultSpeed)
+                        player.setMediaItems(prepared.mediaItems, prepared.startIdx, ioParams.first.coerceAtLeast(0L))
+                        player.setPlaybackSpeed(ioParams.second)
                         player.prepare()
                         player.playWhenReady = true
                     }
@@ -740,6 +885,7 @@ class PlayerController(
                     throw ce
                 } catch (t: Throwable) {
                     Log.e(TAG, "playQueue failed", t)
+                    DiagnosticsHelper.recordPlaybackError("${t.javaClass.simpleName}: ${t.localizedMessage ?: "unknown"}")
                     _uiState.update {
                         it.copy(
                             isPlaying = false,
@@ -749,7 +895,7 @@ class PlayerController(
                             errorMessage = if (hasCauseOfType<SecurityException>(t)) {
                                 "Permission denied for this media file."
                             } else {
-                                t.localizedMessage ?: "Unable to start playback."
+                                "Unable to start playback."
                             },
                         )
                     }
@@ -757,15 +903,26 @@ class PlayerController(
             }
         } catch (t: Throwable) {
             Log.e(TAG, "playQueue outer guard caught error", t)
+            DiagnosticsHelper.recordPlaybackError("${t.javaClass.simpleName}: ${t.localizedMessage ?: "unknown"}")
             _uiState.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    errorMessage = t.localizedMessage ?: "Unable to open media.",
+                    errorMessage = "Unable to open media.",
                 )
             }
         }
     }
+
+    private data class PreparedQueue(
+        val validItems: List<MediaItemData>,
+        val windowStartAdjusted: Int,
+        val windowEndExclusive: Int,
+        val cleanWindow: List<MediaItemData>,
+        val mediaItems: List<MediaItem>,
+        val startIdx: Int,
+        val targetItem: MediaItemData,
+    )
 
     private fun maybeExtendWindow(currentIndexInWindow: Int) {
         try {
@@ -825,7 +982,8 @@ class PlayerController(
             )
         } catch (t: Throwable) {
             Log.e(TAG, "playSingle failed", t)
-            _uiState.update { it.copy(errorMessage = t.localizedMessage ?: "Unable to play item.") }
+            DiagnosticsHelper.recordPlaybackError("${t.javaClass.simpleName}: ${t.localizedMessage ?: "unknown"}")
+            _uiState.update { it.copy(errorMessage = "Unable to play this item.") }
         }
     }
 
@@ -906,6 +1064,45 @@ class PlayerController(
             }
         } catch (t: Throwable) {
             Log.w(TAG, "removeFromQueue failed", t)
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        try {
+            val current = _uiState.value
+            if (fromIndex !in current.queue.indices || toIndex !in current.queue.indices || fromIndex == toIndex) return
+            val updated = current.queue.toMutableList()
+            val moved = updated.removeAt(fromIndex)
+            updated.add(toIndex, moved)
+            val newIndex = when {
+                current.currentIndex == fromIndex -> toIndex
+                fromIndex < current.currentIndex && toIndex >= current.currentIndex -> current.currentIndex - 1
+                fromIndex > current.currentIndex && toIndex <= current.currentIndex -> current.currentIndex + 1
+                else -> current.currentIndex
+            }
+            _uiState.update { it.copy(queue = updated, currentIndex = newIndex) }
+            withPlayer { player ->
+                if (fromIndex < player.mediaItemCount && toIndex < player.mediaItemCount) {
+                    player.moveMediaItem(fromIndex, toIndex)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "moveQueueItem failed", t)
+        }
+    }
+
+    fun stepFrame(forward: Boolean) {
+        try {
+            val player = activePlayer() ?: return
+            player.pause()
+            val delta = if (forward) 33L else -33L
+            val dur = player.duration.takeIf { it > 0L } ?: _positionState.value.durationMs
+            val target = (player.currentPosition + delta).coerceIn(0L, dur.coerceAtLeast(0L))
+            player.seekTo(target)
+            _positionState.value = PlaybackPositionState(target, dur)
+            _uiState.update { it.copy(positionMs = target, isPlaying = false) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "stepFrame failed", t)
         }
     }
 
@@ -1336,12 +1533,22 @@ class PlayerController(
                     delay(1000L)
                     remaining--
                     _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
+                    // Smooth fade-out during the final 10 seconds before pausing
+                    if (remaining in 1..10) {
+                        val fadeVol = (remaining.toFloat() / 10f).coerceIn(0.05f, 1f)
+                        runCatching { activePlayer()?.volume = fadeVol }
+                    }
                 }
-                activePlayer()?.pause()
+                activePlayer()?.let { p ->
+                    p.pause()
+                    p.volume = 1f
+                }
                 _uiState.update { it.copy(sleepTimerRemainingSec = 0) }
             } catch (ce: CancellationException) {
+                runCatching { activePlayer()?.volume = 1f }
                 throw ce
             } catch (t: Throwable) {
+                runCatching { activePlayer()?.volume = 1f }
                 Log.w(TAG, "Sleep timer error", t)
             }
         }
@@ -1379,7 +1586,14 @@ class PlayerController(
                         // Trigger dual-player equal-power crossfade or software fade fallback
                         maybeStartCrossfade(player, pos, dur, state)
 
-                        _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                        // Always emit to lightweight positionState (only player chrome observes this)
+                        _positionState.value = PlaybackPositionState(pos, dur)
+                        val now = System.currentTimeMillis()
+                        // Throttle _uiState position sync to 1/sec so list/mini-player stay at 60fps
+                        if (now - lastUiPosPushMs >= 1000L) {
+                            lastUiPosPushMs = now
+                            _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                        }
                         if (dur > 0L && kotlin.math.abs(pos - lastSavedPosMs) > 5000L) {
                             lastSavedPosMs = pos
                             _uiState.value.currentItem?.let { item ->
@@ -1388,7 +1602,6 @@ class PlayerController(
                                 }
                             }
                         }
-                        val now = System.currentTimeMillis()
                         if (now - lastNotifUpdateMs >= NOTIF_THROTTLE_MS) {
                             syncLiveNotification(force = false)
                         }

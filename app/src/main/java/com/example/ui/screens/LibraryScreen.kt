@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.Flow
 
 private enum class LibrarySection(val label: String) {
     PLAYLISTS("Playlists"),
+    RECENT("Recent"),
     FAVORITES("Favorites"),
     VAULT("Vault"),
 }
@@ -74,6 +75,7 @@ private enum class LibrarySection(val label: String) {
 @Composable
 fun LibraryScreen(
     favorites: List<MediaItemData>,
+    recentlyPlayed: List<MediaItemData> = emptyList(),
     playlists: List<PlaylistSummary>,
     lockedMedia: List<MediaItemData>,
     hasVaultPin: Boolean,
@@ -201,12 +203,12 @@ fun LibraryScreen(
             }
         }
 
-        // Section Chips: Playlists | Favorites | Vault
+        // Section Chips: Playlists | Recent | Favorites | Vault
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             LibrarySection.entries.forEach { sec ->
                 FilterChip(
@@ -215,7 +217,7 @@ fun LibraryScreen(
                     leadingIcon = if (sec == LibrarySection.VAULT) {
                         { Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp)) }
                     } else null,
-                    label = { Text(sec.label) },
+                    label = { Text(sec.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -284,6 +286,28 @@ fun LibraryScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                LibrarySection.RECENT -> {
+                    if (recentlyPlayed.isEmpty()) {
+                        item {
+                            EmptyLibraryCard(
+                                icon = { Icon(Icons.Rounded.PlayArrow, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(40.dp)) },
+                                title = stringResource(R.string.label_recently_played),
+                                subtitle = "Videos and tracks you play will appear here for quick replay.",
+                            )
+                        }
+                    } else {
+                        itemsIndexed(recentlyPlayed, key = { _, it -> "recent_${it.uri}" }, contentType = { _, _ -> "recent_item" }) { idx, item ->
+                            SavedItemRow(
+                                item = item,
+                                onPlay = { onPlayQueue(recentlyPlayed, idx) },
+                                onRemove = { onToggleFavorite(item) },
+                                removeIcon = Icons.Rounded.Favorite,
+                                removeContentDescription = stringResource(R.string.cd_favorite),
+                            )
                         }
                     }
                 }

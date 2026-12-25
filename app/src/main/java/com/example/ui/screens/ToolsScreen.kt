@@ -82,6 +82,7 @@ fun ToolsScreen(
     onPlayConvertedAudio: (AudioConversionResult) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenSettings: () -> Unit,
+    onPersistEqNow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -169,6 +170,7 @@ fun ToolsScreen(
                 isMuted = playbackState.isMuted,
                 onBoostChange = onBoostChange,
                 onToggleMute = onToggleMute,
+                onPersistEqNow = onPersistEqNow,
             )
         }
 
@@ -190,6 +192,7 @@ fun ToolsScreen(
                 onToggleSkipSilence = onToggleSkipSilence,
                 onPitchChange = onPitchChange,
                 onResetEq = onResetEq,
+                onPersistEqNow = onPersistEqNow,
             )
         }
 

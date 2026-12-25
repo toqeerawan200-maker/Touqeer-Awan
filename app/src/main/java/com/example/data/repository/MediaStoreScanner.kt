@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 class MediaStoreScanner(private val context: Context) {
 
@@ -23,11 +24,11 @@ class MediaStoreScanner(private val context: Context) {
     }
 
     suspend fun scanVideosChunked(
-        batchSize: Int = 40,
+        batchSize: Int = 200,
         includeHiddenFiles: Boolean = false,
         onChunk: suspend (List<MediaItemData>) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        val safeBatch = batchSize.coerceIn(10, 200)
+        val safeBatch = batchSize.coerceIn(20, 250)
         val buffer = ArrayList<MediaItemData>(safeBatch)
         val collection: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -94,7 +95,8 @@ class MediaStoreScanner(private val context: Context) {
                             ?: rawTitle?.takeIf { it.isNotBlank() }
                             ?: "Video $id"
                         val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
-                        if (!includeHiddenFiles && isHiddenMediaEntry(displayName, rawTitle, rawPath)) {
+                        val hiddenEntry = isHiddenMediaEntry(displayName, rawTitle, rawPath)
+                        if (!includeHiddenFiles && hiddenEntry) {
                             return@runCatching null
                         }
                         val folderPath = rawPath.trimEnd('/').ifBlank { "Internal Storage" }
@@ -123,6 +125,8 @@ class MediaStoreScanner(private val context: Context) {
                             dateAddedSec = dateAdded,
                             width = width,
                             height = height,
+                            isHidden = hiddenEntry,
+                            filePath = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) rawPath.takeIf { it.isNotBlank() } else "$folderPath/${displayName.orEmpty()}".takeIf { it.isNotBlank() },
                         )
                     }.getOrNull() ?: continue
 
@@ -130,6 +134,7 @@ class MediaStoreScanner(private val context: Context) {
                     if (buffer.size >= safeBatch) {
                         onChunk(buffer.toList())
                         buffer.clear()
+                        yield()
                     }
                 }
             }
@@ -149,11 +154,11 @@ class MediaStoreScanner(private val context: Context) {
     }
 
     suspend fun scanAudioChunked(
-        batchSize: Int = 40,
+        batchSize: Int = 200,
         includeHiddenFiles: Boolean = false,
         onChunk: suspend (List<MediaItemData>) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        val safeBatch = batchSize.coerceIn(10, 200)
+        val safeBatch = batchSize.coerceIn(20, 250)
         val buffer = ArrayList<MediaItemData>(safeBatch)
         val collection: Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -232,7 +237,8 @@ class MediaStoreScanner(private val context: Context) {
                         } else null
 
                         val rawPath = if (pathCol >= 0) cursor.getString(pathCol).orEmpty() else ""
-                        if (!includeHiddenFiles && isHiddenMediaEntry(displayName, rawTitle, rawPath)) {
+                        val hiddenEntry = isHiddenMediaEntry(displayName, rawTitle, rawPath)
+                        if (!includeHiddenFiles && hiddenEntry) {
                             return@runCatching null
                         }
                         val folderPath = rawPath.trimEnd('/').ifBlank { "Music" }
@@ -259,6 +265,8 @@ class MediaStoreScanner(private val context: Context) {
                             dateAddedSec = dateAdded,
                             albumId = albumId,
                             albumArtUri = albumArtUri,
+                            isHidden = hiddenEntry,
+                            filePath = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) rawPath.takeIf { it.isNotBlank() } else "$folderPath/${displayName.orEmpty()}".takeIf { it.isNotBlank() },
                         )
                     }.getOrNull() ?: continue
 
@@ -266,6 +274,7 @@ class MediaStoreScanner(private val context: Context) {
                     if (buffer.size >= safeBatch) {
                         onChunk(buffer.toList())
                         buffer.clear()
+                        yield()
                     }
                 }
             }
@@ -294,6 +303,7 @@ class MediaStoreScanner(private val context: Context) {
                     path = list.firstOrNull()?.folderPath ?: name,
                     items = list,
                     kind = kind,
+                    containsHidden = list.any { it.isHidden },
                 )
             }
             .sortedBy { it.name.lowercase() }

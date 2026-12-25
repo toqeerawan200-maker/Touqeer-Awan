@@ -1,8 +1,12 @@
 package com.example.ui
 
+import android.app.Activity
 import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -75,16 +79,20 @@ import com.example.VeloPlayApp
 import com.example.data.model.AudioTapMode
 import com.example.data.model.MediaKind
 import com.example.data.model.VisualizerStyle
+import com.example.data.model.MediaItemData
+import com.example.player.MediaFileOperations
 import com.example.ui.components.AddToPlaylistSheet
 import com.example.ui.components.BrandSplashScreen
 import com.example.ui.components.CustomVolumeHud
 import com.example.ui.components.FloatingVideoPopup
 import com.example.ui.components.LiveNotchMediaPill
 import com.example.ui.components.LyricsTagEditorSheet
+import com.example.ui.components.MediaInfoDialog
 import com.example.ui.components.MediaPermissionHelper
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.ProAudioBottomSheet
 import com.example.ui.components.QueueBottomSheet
+import com.example.ui.components.RenameMediaDialog
 import com.example.ui.components.SleepTimerSheet
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -151,6 +159,11 @@ fun VeloPlayRoot(
     val conversionState by viewModel.conversionState.collectAsStateWithLifecycle()
     val safeModeEnabled by viewModel.safeModeEnabled.collectAsStateWithLifecycle()
     val selfTestState by viewModel.selfTestState.collectAsStateWithLifecycle()
+    val thumbnailCacheBytes by viewModel.thumbnailCacheBytes.collectAsStateWithLifecycle()
+    val recycleBinItems by viewModel.recycleBinItems.collectAsStateWithLifecycle()
+    val playbackHistory by viewModel.playbackHistory.collectAsStateWithLifecycle()
+    val streamHistory by viewModel.streamHistory.collectAsStateWithLifecycle()
+    val duplicateGroups by viewModel.duplicateGroups.collectAsStateWithLifecycle()
     val diagnosticsSnapshot = remember(
         libraryState.videos.size,
         libraryState.audioTracks.size,
@@ -167,11 +180,62 @@ fun VeloPlayRoot(
     var showLyricsEditor by rememberSaveable { mutableStateOf(false) }
     var showVaultPinDialog by rememberSaveable { mutableStateOf(false) }
     var vaultDialogSetupMode by rememberSaveable { mutableStateOf(false) }
+    var showNetworkStreamDialog by rememberSaveable { mutableStateOf(false) }
+    var showRecycleBinDialog by rememberSaveable { mutableStateOf(false) }
+    var showHistoryDialog by rememberSaveable { mutableStateOf(false) }
+    var showDuplicateDialog by rememberSaveable { mutableStateOf(false) }
+    var showCarMode by rememberSaveable { mutableStateOf(false) }
+    var mediaInfoItem by remember { mutableStateOf<MediaItemData?>(null) }
+    var renameTargetItem by remember { mutableStateOf<MediaItemData?>(null) }
+    var pendingRenameUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRenameDisplayName by remember { mutableStateOf<String?>(null) }
     var crashReportText by remember { mutableStateOf<String?>(null) }
+    var anrReportText by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
 
+    // Only run PCM DFT when a visualizer surface is actually visible
+    val isVisualizerSurfaceVisible = playbackState.isAudioSheetOpen ||
+        (playbackState.isVideoSurfaceOpen && playbackState.isAudioOnlyMode) ||
+        selectedTab == AppTab.TOOLS ||
+        selectedTab == AppTab.SETTINGS ||
+        selectedTab == AppTab.MUSIC
+    LaunchedEffect(isVisualizerSurfaceVisible) {
+        viewModel.setVisualizerVisible(isVisualizerSurfaceVisible)
+    }
+
+    // Optional accelerometer shake-to-skip (active only while enabled & playing)
+    val shakeDetector = remember(context) {
+        com.example.player.ShakeToSkipDetector(context) {
+            viewModel.playerController.next()
+        }
+    }
+    DisposableEffect(playbackPrefs.shakeToSkipEnabled, playbackState.isPlaying) {
+        if (playbackPrefs.shakeToSkipEnabled && playbackState.isPlaying) {
+            shakeDetector.start()
+        } else {
+            shakeDetector.stop()
+        }
+        onDispose { shakeDetector.stop() }
+    }
+
+    val anrEventVersion by VeloPlayApp.anrEventVersion.collectAsStateWithLifecycle()
+    LaunchedEffect(anrEventVersion) {
+        if (anrEventVersion > 0L) {
+            val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                VeloPlayApp.readLastAnr(context)
+            }
+            if (!loaded.isNullOrBlank()) {
+                anrReportText = loaded
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
-        crashReportText = VeloPlayApp.readLastCrash(context)
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            VeloPlayApp.readLastCrash(context) to VeloPlayApp.readLastAnr(context)
+        }
+        crashReportText = loaded.first
+        anrReportText = loaded.second
         if (!viewModel.hasShownSplash) {
             delay(1000L)
             viewModel.hasShownSplash = true
@@ -220,6 +284,26 @@ fun VeloPlayRoot(
         }
     }
 
+    val importM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importM3u(context, uri) { msg ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        }
+    }
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportM3u(context, uri) { msg ->
+                coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+            }
+        }
+    }
+
     val pickVideoToConvertLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -239,6 +323,46 @@ fun VeloPlayRoot(
                 isExternal = true,
             )
             viewModel.startVideoToAudioConversion(context, item)
+        }
+    }
+
+    val openSafTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            viewModel.addSafTreeUri(uri.toString())
+            coroutineScope.launch { snackbarHostState.showSnackbar("Folder added to library") }
+        }
+    }
+
+    val deleteConfirmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.scanMedia()
+            coroutineScope.launch { snackbarHostState.showSnackbar("Deleted") }
+        }
+    }
+
+    val renameConfirmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val uri = pendingRenameUri
+        val name = pendingRenameDisplayName
+        pendingRenameUri = null
+        pendingRenameDisplayName = null
+        if (result.resultCode == Activity.RESULT_OK && uri != null && name != null) {
+            val ok = MediaFileOperations.applyConfirmedRename(context, uri, name)
+            if (ok) {
+                viewModel.scanMedia()
+                coroutineScope.launch { snackbarHostState.showSnackbar("Renamed") }
+            }
         }
     }
 
@@ -312,6 +436,7 @@ fun VeloPlayRoot(
                                     ),
                                 ),
                         )
+                        val showLabels = playbackPrefs.showTabLabels
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                             tonalElevation = 8.dp,
@@ -326,7 +451,8 @@ fun VeloPlayRoot(
                                         contentDescription = stringResource(R.string.nav_videos),
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_videos)) },
+                                label = if (showLabels) { { Text(stringResource(R.string.nav_videos)) } } else null,
+                                alwaysShowLabel = showLabels,
                                 modifier = Modifier.testTag("nav_tab_videos"),
                             )
                             NavigationBarItem(
@@ -338,7 +464,8 @@ fun VeloPlayRoot(
                                         contentDescription = stringResource(R.string.nav_music),
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_music)) },
+                                label = if (showLabels) { { Text(stringResource(R.string.nav_music)) } } else null,
+                                alwaysShowLabel = showLabels,
                                 modifier = Modifier.testTag("nav_tab_music"),
                             )
                             NavigationBarItem(
@@ -350,7 +477,8 @@ fun VeloPlayRoot(
                                         contentDescription = stringResource(R.string.nav_playlists),
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_playlists)) },
+                                label = if (showLabels) { { Text(stringResource(R.string.nav_playlists)) } } else null,
+                                alwaysShowLabel = showLabels,
                                 modifier = Modifier.testTag("nav_tab_library"),
                             )
                             NavigationBarItem(
@@ -362,7 +490,8 @@ fun VeloPlayRoot(
                                         contentDescription = stringResource(R.string.nav_tools),
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_tools)) },
+                                label = if (showLabels) { { Text(stringResource(R.string.nav_tools)) } } else null,
+                                alwaysShowLabel = showLabels,
                                 modifier = Modifier.testTag("nav_tab_tools"),
                             )
                             NavigationBarItem(
@@ -374,7 +503,8 @@ fun VeloPlayRoot(
                                         contentDescription = stringResource(R.string.nav_settings),
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_settings)) },
+                                label = if (showLabels) { { Text(stringResource(R.string.nav_settings)) } } else null,
+                                alwaysShowLabel = showLabels,
                                 modifier = Modifier.testTag("nav_tab_settings"),
                             )
                         }
@@ -467,6 +597,33 @@ fun VeloPlayRoot(
                                 viewModel.lockMedia(item)
                                 coroutineScope.launch { snackbarHostState.showSnackbar("Moved to Private Vault") }
                             },
+                            onShare = { item ->
+                                if (!MediaFileOperations.shareMedia(context, item)) {
+                                    coroutineScope.launch { snackbarHostState.showSnackbar("Unable to share this item") }
+                                }
+                            },
+                            onShowInfo = { item -> mediaInfoItem = item },
+                            onRename = { item -> renameTargetItem = item },
+                            onDelete = { item ->
+                                when (val out = MediaFileOperations.deleteMedia(context, item)) {
+                                    is MediaFileOperations.DeleteOutcome.Deleted -> {
+                                        viewModel.scanMedia()
+                                        coroutineScope.launch { snackbarHostState.showSnackbar("Deleted") }
+                                    }
+                                    is MediaFileOperations.DeleteOutcome.NeedsUserConfirmation -> {
+                                        runCatching {
+                                            deleteConfirmLauncher.launch(
+                                                IntentSenderRequest.Builder(out.intentSender).build(),
+                                            )
+                                        }.onFailure {
+                                            coroutineScope.launch { snackbarHostState.showSnackbar("Delete confirmation failed") }
+                                        }
+                                    }
+                                    is MediaFileOperations.DeleteOutcome.Failed -> {
+                                        coroutineScope.launch { snackbarHostState.showSnackbar(out.reason) }
+                                    }
+                                }
+                            },
                             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                             safeModeEnabled = safeModeEnabled,
                             onTurnSafeModeFeaturesBackOn = {
@@ -528,6 +685,7 @@ fun VeloPlayRoot(
 
                         AppTab.LIBRARY -> LibraryScreen(
                             favorites = favorites,
+                            recentlyPlayed = libraryState.recentlyPlayed,
                             playlists = playlists,
                             lockedMedia = lockedMedia,
                             hasVaultPin = hasVaultPin,
@@ -594,6 +752,7 @@ fun VeloPlayRoot(
                             },
                             onOpenSleepTimer = { showSleepSheet = true },
                             onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
+                            onPersistEqNow = { viewModel.persistEqualizerNow() },
                             modifier = contentModifier,
                         )
 
@@ -617,12 +776,20 @@ fun VeloPlayRoot(
                             hasVaultPin = hasVaultPin,
                             vaultBiometricEnabled = vaultBiometricEnabled,
                             updateState = updateState,
+                            thumbnailCacheBytes = thumbnailCacheBytes,
                             bottomContentPadding = bottomPaddingForLists,
                             onSelectTheme = { viewModel.setThemeMode(it) },
+                            onSelectAccentColor = { viewModel.setAccentColor(it) },
+                            onToggleDynamicColor = { viewModel.setDynamicColorEnabled(it) },
+                            onSelectFontSizeScale = { viewModel.setFontSizeScale(it) },
+                            onToggleBoldText = { viewModel.setBoldTextEnabled(it) },
+                            onToggleShowTabLabels = { viewModel.setShowTabLabels(it) },
+                            onSelectAppLanguage = { viewModel.setAppLanguage(it) },
                             onSelectAppLogo = { opt ->
                                 viewModel.setAppLogoOption(opt)
                                 coroutineScope.launch { snackbarHostState.showSnackbar("App logo switched to ${opt.label}") }
                             },
+                            onSelectHdrMode = { viewModel.setHdrMode(it) },
                             onSelectDecoderMode = { mode ->
                                 viewModel.setDecoderMode(mode)
                                 coroutineScope.launch { snackbarHostState.showSnackbar("Decoder set to ${mode.label}") }
@@ -637,6 +804,36 @@ fun VeloPlayRoot(
                                     )
                                 }
                             },
+                            onOpenAllFilesAccess = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    val opened = runCatching {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                            Uri.parse("package:${context.packageName}"),
+                                        )
+                                        context.startActivity(intent)
+                                    }.isSuccess
+                                    if (!opened) {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                        }
+                                    }
+                                } else {
+                                    permissionLauncher.launch(MediaPermissionHelper.requiredLaunchPermissions())
+                                }
+                            },
+                            onAddSafFolder = {
+                                runCatching { openSafTreeLauncher.launch(null) }
+                            },
+                            onRemoveSafFolder = { uriStr ->
+                                viewModel.removeSafTreeUri(uriStr)
+                            },
+                            onRescanLibrary = {
+                                viewModel.scanMedia()
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Rescanning library…") }
+                            },
+                            onToggleBackgroundAudio = { viewModel.setBackgroundAudioEnabled(it) },
+                            onToggleReplayGain = { viewModel.setReplayGainEnabled(it) },
                             onToggleAutoCheckUpdates = { viewModel.setAutoCheckUpdates(it) },
                             onSaveUpdateUrl = { viewModel.setUpdateManifestUrl(it) },
                             onCheckForUpdates = { url -> viewModel.checkForUpdates(url) },
@@ -685,6 +882,19 @@ fun VeloPlayRoot(
                                 coroutineScope.launch { snackbarHostState.showSnackbar("Vault PIN removed") }
                             },
                             onOpenFile = { openMediaLauncher.launch(arrayOf("video/*", "audio/*")) },
+                            onClearThumbnailCache = {
+                                viewModel.clearThumbnailCache(context) { freed ->
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Cleared ${com.example.ui.components.formatFileSize(freed)} cache",
+                                        )
+                                    }
+                                }
+                            },
+                            onResetSettingsToDefaults = {
+                                viewModel.resetSettingsToDefaults()
+                                coroutineScope.launch { snackbarHostState.showSnackbar("Settings reset to defaults") }
+                            },
                             safeModeEnabled = safeModeEnabled,
                             onToggleSafeMode = { enabled ->
                                 viewModel.setSafeMode(enabled)
@@ -703,6 +913,25 @@ fun VeloPlayRoot(
                                     snackbarHostState.showSnackbar("Diagnostics report copied")
                                 }
                             },
+                            onSetDeveloperOptionsUnlocked = { viewModel.setDeveloperOptionsUnlocked(it) },
+                            onToggleSlowMainThreadLog = { viewModel.setSlowMainThreadLogEnabled(it) },
+                            onToggleNextEpisodeAutoPlay = { viewModel.setNextEpisodeAutoPlay(it) },
+                            onToggleShakeToSkip = { viewModel.setShakeToSkipEnabled(it) },
+                            onToggleAutoResumeHeadset = { viewModel.setAutoResumeOnHeadsetReconnect(it) },
+                            onOpenNetworkStream = { showNetworkStreamDialog = true },
+                            onImportM3u = {
+                                runCatching { importM3uLauncher.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*")) }
+                            },
+                            onExportM3u = {
+                                runCatching { exportM3uLauncher.launch("veloplay_library.m3u8") }
+                            },
+                            onOpenHistory = { showHistoryDialog = true },
+                            onOpenRecycleBin = { showRecycleBinDialog = true },
+                            onOpenDuplicateFinder = {
+                                viewModel.runDuplicateScan()
+                                showDuplicateDialog = true
+                            },
+                            onOpenCarMode = { showCarMode = true },
                             modifier = contentModifier,
                         )
                     }
@@ -844,6 +1073,7 @@ fun VeloPlayRoot(
                 showClockInFullscreen = playbackPrefs.showClockInFullscreen,
                 hudStyle = playbackPrefs.hudStyle,
                 decoderMode = playbackPrefs.decoderMode,
+                hdrMode = playbackPrefs.hdrMode,
                 inPipMode = inPipMode,
                 onCycleDecoderMode = {
                     viewModel.cycleDecoderMode()
@@ -851,6 +1081,8 @@ fun VeloPlayRoot(
                         snackbarHostState.showSnackbar("Switching decoder mode…")
                     }
                 },
+                onStepFrame = { forward -> viewModel.playerController.stepFrame(forward) },
+                onShowMediaInfo = { mediaInfoItem = playbackState.currentItem },
                 onBack = { viewModel.playerController.closeVideoSurface() },
                 onPlayAsAudio = {
                     viewModel.playerController.playVideoAsAudio()
@@ -973,6 +1205,7 @@ fun VeloPlayRoot(
                 showQueueSheet = false
             },
             onRemove = { viewModel.playerController.removeFromQueue(it) },
+            onMove = { from, to -> viewModel.playerController.moveQueueItem(from, to) },
             onDismiss = { showQueueSheet = false },
         )
     }
@@ -1013,6 +1246,7 @@ fun VeloPlayRoot(
             onToggleSkipSilence = { viewModel.playerController.setSkipSilence(it) },
             onPitchChange = { viewModel.playerController.setPitch(it) },
             onResetEq = { viewModel.resetEqualizer() },
+            onPersistEqNow = { viewModel.persistEqualizerNow() },
             onDismiss = { showProAudioSheet = false },
         )
     }
@@ -1042,6 +1276,48 @@ fun VeloPlayRoot(
                 showVaultPinDialog = false
             },
             onDismiss = { showVaultPinDialog = false },
+        )
+    }
+
+    mediaInfoItem?.let { infoItem ->
+        val isActive = playbackState.currentItem?.uri == infoItem.uri
+        MediaInfoDialog(
+            item = infoItem,
+            videoCodecOverride = if (isActive) playbackState.activeVideoCodec else null,
+            audioCodecOverride = if (isActive) playbackState.activeAudioCodec else null,
+            hdrLabelOverride = if (isActive) playbackState.hdrFormatLabel else null,
+            bitrateKbpsOverride = if (isActive) playbackState.activeBitrateKbps else 0,
+            onDismiss = { mediaInfoItem = null },
+        )
+    }
+
+    renameTargetItem?.let { target ->
+        RenameMediaDialog(
+            currentTitle = target.title,
+            onConfirm = { newName ->
+                renameTargetItem = null
+                when (val out = MediaFileOperations.renameMedia(context, target, newName)) {
+                    is MediaFileOperations.RenameOutcome.Renamed -> {
+                        viewModel.scanMedia()
+                        coroutineScope.launch { snackbarHostState.showSnackbar("Renamed to ${out.newTitle}") }
+                    }
+                    is MediaFileOperations.RenameOutcome.NeedsUserConfirmation -> {
+                        pendingRenameUri = runCatching { Uri.parse(target.uri) }.getOrNull()
+                        pendingRenameDisplayName = out.pendingDisplayName
+                        runCatching {
+                            renameConfirmLauncher.launch(
+                                IntentSenderRequest.Builder(out.intentSender).build(),
+                            )
+                        }.onFailure {
+                            coroutineScope.launch { snackbarHostState.showSnackbar("Rename confirmation failed") }
+                        }
+                    }
+                    is MediaFileOperations.RenameOutcome.Failed -> {
+                        coroutineScope.launch { snackbarHostState.showSnackbar(out.reason) }
+                    }
+                }
+            },
+            onDismiss = { renameTargetItem = null },
         )
     }
 
@@ -1088,6 +1364,119 @@ fun VeloPlayRoot(
                     Text("Clear")
                 }
             },
+        )
+    }
+
+    if (crashReportText == null && anrReportText != null) {
+        val report = anrReportText!!
+        AlertDialog(
+            onDismissRequest = { anrReportText = null },
+            title = { Text("App Hang (ANR) Report") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = report,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(report))
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("ANR report copied")
+                        }
+                    },
+                    modifier = Modifier.testTag("anr_report_copy_btn"),
+                ) {
+                    Text("Copy")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        VeloPlayApp.clearLastAnr(context)
+                        anrReportText = null
+                    },
+                    modifier = Modifier.testTag("anr_report_clear_btn"),
+                ) {
+                    Text("Clear")
+                }
+            },
+        )
+    }
+
+    if (showNetworkStreamDialog) {
+        com.example.ui.screens.NetworkStreamDialog(
+            history = streamHistory,
+            onPlayUrl = { url, title -> viewModel.playStreamUrl(url, title) },
+            onDeleteHistory = { url -> viewModel.deleteStreamHistory(url) },
+            onDismiss = { showNetworkStreamDialog = false },
+        )
+    }
+
+    if (showRecycleBinDialog) {
+        com.example.ui.screens.RecycleBinDialog(
+            items = recycleBinItems,
+            onRestore = { uri ->
+                viewModel.restoreFromRecycleBin(uri)
+                coroutineScope.launch { snackbarHostState.showSnackbar("Item restored") }
+            },
+            onEmpty = {
+                viewModel.emptyRecycleBin()
+                coroutineScope.launch { snackbarHostState.showSnackbar("Recycle bin emptied") }
+            },
+            onDismiss = { showRecycleBinDialog = false },
+        )
+    }
+
+    if (showHistoryDialog) {
+        com.example.ui.screens.PlaybackHistoryDialog(
+            items = playbackHistory,
+            onPlayUri = { uri -> viewModel.playUriFromLibrary(uri) },
+            onClearHistory = {
+                viewModel.clearHistory()
+                coroutineScope.launch { snackbarHostState.showSnackbar("History cleared") }
+            },
+            onDismiss = { showHistoryDialog = false },
+        )
+    }
+
+    if (showDuplicateDialog) {
+        com.example.ui.screens.DuplicateFilesDialog(
+            groups = duplicateGroups,
+            onPlayItem = { item ->
+                showDuplicateDialog = false
+                viewModel.playerController.playSingle(item)
+            },
+            onMoveToRecycleBin = { item ->
+                viewModel.moveToRecycleBin(item)
+                viewModel.runDuplicateScan()
+                coroutineScope.launch { snackbarHostState.showSnackbar("Moved to Recycle Bin") }
+            },
+            onDismiss = { showDuplicateDialog = false },
+        )
+    }
+
+    if (showCarMode) {
+        val posState by viewModel.positionState.collectAsStateWithLifecycle()
+        com.example.ui.screens.CarModeScreen(
+            playbackState = playbackState,
+            positionState = posState,
+            onTogglePlayPause = { viewModel.playerController.togglePlayPause() },
+            onPrevious = { viewModel.playerController.previous() },
+            onNext = { viewModel.playerController.next() },
+            onSeekBack = { viewModel.playerController.seekBy(-10_000L) },
+            onSeekForward = { viewModel.playerController.seekBy(10_000L) },
+            onClose = { showCarMode = false },
         )
     }
 }

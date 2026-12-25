@@ -106,6 +106,7 @@ import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
 import com.example.data.model.MediaTagOverride
 import com.example.data.model.VisualizerStyle
+import com.example.player.LyricsSyncHelper
 import com.example.player.PlaybackUiState
 import com.example.player.VisualizerFrame
 import com.example.ui.components.AudioWaveformVisualizer
@@ -176,6 +177,13 @@ fun AudioPlayerSheet(
 
     val displayPosMs = if (sliderDragging) dragPos.toLong() else playbackState.positionMs
     val lyricsText = tagOverride?.lyrics.orEmpty()
+    val syncedLyrics = remember(item.uri, lyricsText, item.filePath) {
+        val fromTag = LyricsSyncHelper.parseLrc(lyricsText)
+        if (fromTag.isNotEmpty()) fromTag else LyricsSyncHelper.tryLoadSidecarLrc(item.filePath)
+    }
+    val activeLyricIdx = if (syncedLyrics.isNotEmpty()) {
+        LyricsSyncHelper.activeLineIndex(syncedLyrics, displayPosMs)
+    } else -1
 
     Box(
         modifier = modifier
@@ -318,27 +326,45 @@ fun AudioPlayerSheet(
                                 .verticalScroll(rememberScrollState())
                                 .padding(18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = if (lyricsText.isBlank()) Arrangement.Center else Arrangement.Top,
+                            verticalArrangement = if (lyricsText.isBlank() && syncedLyrics.isEmpty()) Arrangement.Center else Arrangement.Top,
                         ) {
-                            if (lyricsText.isBlank()) {
-                                Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
-                                Spacer(Modifier.height(10.dp))
-                                Text("No lyrics added yet", style = MaterialTheme.typography.titleMedium)
-                                Spacer(Modifier.height(10.dp))
-                                OutlinedButton(onClick = onOpenLyricsEditor) {
-                                    Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add Lyrics / کلام")
+                            when {
+                                syncedLyrics.isNotEmpty() -> {
+                                    syncedLyrics.forEachIndexed { idx, line ->
+                                        val isCurrent = idx == activeLyricIdx
+                                        Text(
+                                            text = line.text,
+                                            fontFamily = NotoNaskhArabicFamily,
+                                            fontSize = if (isCurrent) 19.sp else 15.sp,
+                                            lineHeight = if (isCurrent) 29.sp else 24.sp,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        )
+                                    }
                                 }
-                            } else {
-                                Text(
-                                    text = lyricsText,
-                                    fontFamily = NotoNaskhArabicFamily,
-                                    fontSize = 17.sp,
-                                    lineHeight = 28.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                )
+                                lyricsText.isBlank() -> {
+                                    Icon(Icons.Rounded.Lyrics, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("No lyrics added yet", style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(10.dp))
+                                    OutlinedButton(onClick = onOpenLyricsEditor) {
+                                        Icon(Icons.Rounded.EditNote, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Add Lyrics")
+                                    }
+                                }
+                                else -> {
+                                    Text(
+                                        text = lyricsText,
+                                        fontFamily = NotoNaskhArabicFamily,
+                                        fontSize = 17.sp,
+                                        lineHeight = 28.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }

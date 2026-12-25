@@ -15,30 +15,41 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.MediaItemData
 import com.example.data.model.MediaKind
+import java.util.concurrent.Executors
 
 /**
- * Manages the system-level Live Pill / Ongoing Media indicator:
- * - On Android 16+ (API 36+), opts into Live Updates via setRequestPromotedOngoing(true)
- *   and setShortCriticalText() so supported OEM launchers display a status-bar chip near the notch.
- * - On Android 7–15 (or devices where promoted notifications are disabled), posts a clean,
- *   stable ongoing notification with Play/Pause & Next actions that deep-links to Now Playing.
- *
- * Never uses SYSTEM_ALERT_WINDOW or custom RemoteViews for full Play Policy & Android 16 compliance.
+ * Manages the system-level Live Pill / Ongoing Media indicator completely off the main thread.
+ * All channel creation, bitmap decoding, notification building, and NotificationManager Binder IPC
+ * execute on a single dedicated background daemon thread, throttled to at most once per second.
  */
 class LivePillNotificationManager(private val context: Context) {
 
-    private val notificationManager: NotificationManager? =
+    private val notificationManager: NotificationManager? by lazy {
         runCatching {
             context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         }.getOrNull()
+    }
+
+    private val notifExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "VeloPlay-Notif").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
+    @Volatile
+    private var channelCreated: Boolean = false
+
+    @Volatile
+    private var cachedLogoBitmap: Bitmap? = null
 
     @Volatile
     private var lastNotifyElapsedMs: Long = 0L
@@ -46,11 +57,13 @@ class LivePillNotificationManager(private val context: Context) {
     @Volatile
     private var lastNotifySignature: String = ""
 
-    init {
-        ensureChannel()
+    fun ensureChannelAsync() {
+        if (channelCreated) return
+        notifExecutor.execute { ensureChannelInternal() }
     }
 
-    fun ensureChannel() {
+    private fun ensureChannelInternal() {
+        if (channelCreated) return
         val manager = notificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
@@ -59,12 +72,15 @@ class LivePillNotificationManager(private val context: Context) {
                     "Live Media Pill",
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Shows live playback controls and Android 16+ status bar chip near the notch"
+                    description = "Shows live playback controls and status bar playback indicator"
                     setShowBadge(false)
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 manager.createNotificationChannel(channel)
+                channelCreated = true
             }
+        } else {
+            channelCreated = true
         }
     }
 
@@ -134,12 +150,10 @@ class LivePillNotificationManager(private val context: Context) {
         durationMs: Long,
         isAudioOnly: Boolean,
     ) {
-        val manager = notificationManager ?: return
-        if (!enabled || item == null || !hasNotificationPermission()) {
+        if (!enabled || item == null) {
             cancel()
             return
         }
-
         val nowElapsed = SystemClock.elapsedRealtime()
         val signature = "${item.uri}|$isPlaying|$isAudioOnly"
         if (signature == lastNotifySignature && nowElapsed - lastNotifyElapsedMs < MIN_NOTIFY_INTERVAL_MS) {
@@ -148,115 +162,110 @@ class LivePillNotificationManager(private val context: Context) {
         lastNotifyElapsedMs = nowElapsed
         lastNotifySignature = signature
 
-        runCatching {
-            ensureChannel()
+        val snapshotTitle = item.title.ifBlank { "VeloPlay" }
+        val snapshotSubtitle = buildString {
+            if (isAudioOnly && item.kind == MediaKind.VIDEO) append("Background Audio • ")
+            append(item.artistOrFolder.ifBlank { "VeloPlay" })
+        }
 
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_OPEN_NOW_PLAYING, true)
+        notifExecutor.execute {
+            val manager = notificationManager ?: return@execute
+            if (!hasNotificationPermission()) {
+                runCatching { manager.cancel(NOTIFICATION_ID) }
+                return@execute
             }
-            val contentPendingIntent = PendingIntent.getActivity(
-                context,
-                REQ_OPEN,
-                openIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+            runCatching {
+                ensureChannelInternal()
 
-            val playPauseIntent = Intent(context, PlaybackService::class.java).apply {
-                action = ACTION_TOGGLE_PLAY_PAUSE
-            }
-            val playPausePendingIntent = PendingIntent.getService(
-                context,
-                REQ_PLAY_PAUSE,
-                playPauseIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-
-            val nextIntent = Intent(context, PlaybackService::class.java).apply {
-                action = ACTION_NEXT_TRACK
-            }
-            val nextPendingIntent = PendingIntent.getService(
-                context,
-                REQ_NEXT,
-                nextIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-
-            val dismissIntent = Intent(context, PlaybackService::class.java).apply {
-                action = ACTION_DISMISS_LIVE_PILL
-            }
-            val dismissPendingIntent = PendingIntent.getService(
-                context,
-                REQ_DISMISS,
-                dismissIntent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-
-            val largeIconBitmap = safeLogoBitmap()
-            val subtitle = buildString {
-                if (isAudioOnly && item.kind == MediaKind.VIDEO) {
-                    append("Background Audio • ")
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(EXTRA_OPEN_NOW_PLAYING, true)
                 }
-                append(item.artistOrFolder.ifBlank { "VeloPlay" })
-            }
-            val chipLabel = if (isPlaying) {
-                if (durationMs > positionMs && durationMs > 0L) {
-                    val remSec = ((durationMs - positionMs) / 1000L).coerceAtLeast(0L)
-                    val m = remSec / 60L
-                    val s = remSec % 60L
-                    if (m < 99L) "%d:%02d".format(m, s) else "PLAY"
-                } else {
-                    "LIVE"
-                }
-            } else {
-                "PAUSED"
-            }
-
-            val notification: Notification = if (Build.VERSION.SDK_INT >= 36) {
-                runCatching {
-                    buildApi36Notification(
-                        title = item.title.ifBlank { "VeloPlay" },
-                        subtitle = subtitle,
-                        chipLabel = chipLabel,
-                        isPlaying = isPlaying,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        largeIconBitmap = largeIconBitmap,
-                        contentPendingIntent = contentPendingIntent,
-                        playPausePendingIntent = playPausePendingIntent,
-                        nextPendingIntent = nextPendingIntent,
-                        dismissPendingIntent = dismissPendingIntent,
-                    )
-                }.getOrElse {
-                    buildCompatNotification(
-                        title = item.title.ifBlank { "VeloPlay" },
-                        subtitle = subtitle,
-                        isPlaying = isPlaying,
-                        positionMs = positionMs,
-                        durationMs = durationMs,
-                        largeIconBitmap = largeIconBitmap,
-                        contentPendingIntent = contentPendingIntent,
-                        playPausePendingIntent = playPausePendingIntent,
-                        nextPendingIntent = nextPendingIntent,
-                        dismissPendingIntent = dismissPendingIntent,
-                    )
-                }
-            } else {
-                buildCompatNotification(
-                    title = item.title.ifBlank { "VeloPlay" },
-                    subtitle = subtitle,
-                    isPlaying = isPlaying,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    largeIconBitmap = largeIconBitmap,
-                    contentPendingIntent = contentPendingIntent,
-                    playPausePendingIntent = playPausePendingIntent,
-                    nextPendingIntent = nextPendingIntent,
-                    dismissPendingIntent = dismissPendingIntent,
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    REQ_OPEN,
+                    openIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
-            }
+                val playPausePendingIntent = PendingIntent.getService(
+                    context,
+                    REQ_PLAY_PAUSE,
+                    Intent(context, PlaybackService::class.java).apply { action = ACTION_TOGGLE_PLAY_PAUSE },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val nextPendingIntent = PendingIntent.getService(
+                    context,
+                    REQ_NEXT,
+                    Intent(context, PlaybackService::class.java).apply { action = ACTION_NEXT_TRACK },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val dismissPendingIntent = PendingIntent.getService(
+                    context,
+                    REQ_DISMISS,
+                    Intent(context, PlaybackService::class.java).apply { action = ACTION_DISMISS_LIVE_PILL },
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
 
-            manager.notify(NOTIFICATION_ID, notification)
+                val largeIconBitmap = safeLogoBitmapCached()
+                val chipLabel = if (isPlaying) {
+                    if (durationMs > positionMs && durationMs > 0L) {
+                        val remSec = ((durationMs - positionMs) / 1000L).coerceAtLeast(0L)
+                        val m = remSec / 60L
+                        val s = remSec % 60L
+                        if (m < 99L) "%d:%02d".format(m, s) else "PLAY"
+                    } else {
+                        "LIVE"
+                    }
+                } else {
+                    "PAUSED"
+                }
+
+                val notification: Notification = if (Build.VERSION.SDK_INT >= 36) {
+                    runCatching {
+                        buildApi36Notification(
+                            title = snapshotTitle,
+                            subtitle = snapshotSubtitle,
+                            chipLabel = chipLabel,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            largeIconBitmap = largeIconBitmap,
+                            contentPendingIntent = contentPendingIntent,
+                            playPausePendingIntent = playPausePendingIntent,
+                            nextPendingIntent = nextPendingIntent,
+                            dismissPendingIntent = dismissPendingIntent,
+                        )
+                    }.getOrElse {
+                        buildCompatNotification(
+                            title = snapshotTitle,
+                            subtitle = snapshotSubtitle,
+                            isPlaying = isPlaying,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            largeIconBitmap = largeIconBitmap,
+                            contentPendingIntent = contentPendingIntent,
+                            playPausePendingIntent = playPausePendingIntent,
+                            nextPendingIntent = nextPendingIntent,
+                            dismissPendingIntent = dismissPendingIntent,
+                        )
+                    }
+                } else {
+                    buildCompatNotification(
+                        title = snapshotTitle,
+                        subtitle = snapshotSubtitle,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        largeIconBitmap = largeIconBitmap,
+                        contentPendingIntent = contentPendingIntent,
+                        playPausePendingIntent = playPausePendingIntent,
+                        nextPendingIntent = nextPendingIntent,
+                        dismissPendingIntent = dismissPendingIntent,
+                    )
+                }
+
+                manager.notify(NOTIFICATION_ID, notification)
+            }
         }
     }
 
@@ -342,16 +351,8 @@ class LivePillNotificationManager(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(
-                0,
-                if (isPlaying) "Pause" else "Play",
-                playPausePendingIntent,
-            )
-            .addAction(
-                0,
-                "Next",
-                nextPendingIntent,
-            )
+            .addAction(0, if (isPlaying) "Pause" else "Play", playPausePendingIntent)
+            .addAction(0, "Next", nextPendingIntent)
             .apply {
                 if (durationMs > 0L) {
                     setProgress(
@@ -366,15 +367,17 @@ class LivePillNotificationManager(private val context: Context) {
 
     fun cancel() {
         lastNotifySignature = ""
-        runCatching { notificationManager?.cancel(NOTIFICATION_ID) }
+        notifExecutor.execute {
+            runCatching { notificationManager?.cancel(NOTIFICATION_ID) }
+        }
     }
 
-    private fun safeLogoBitmap(): Bitmap? {
-        return runCatching {
+    private fun safeLogoBitmapCached(): Bitmap? {
+        cachedLogoBitmap?.takeIf { !it.isRecycled }?.let { return it }
+        val created = runCatching {
             val drawable = ContextCompat.getDrawable(context, R.drawable.img_veloplay_logo) ?: return null
             if (drawable is BitmapDrawable) {
-                val bmp = drawable.bitmap
-                if (bmp != null && !bmp.isRecycled) bmp else null
+                drawable.bitmap?.takeIf { !it.isRecycled }
             } else {
                 val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
@@ -383,6 +386,8 @@ class LivePillNotificationManager(private val context: Context) {
                 bmp
             }
         }.getOrNull()
+        cachedLogoBitmap = created
+        return created
     }
 
     companion object {

@@ -24,21 +24,36 @@ data class DiagnosticsSnapshot(
     val audioCount: Int,
     val signingCertSha256: String,
     val safeModeEnabled: Boolean,
+    val allFilesAccessGranted: Boolean = false,
+    val lastPlaybackError: String? = null,
 ) {
     val totalLibraryItems: Int get() = videoCount + audioCount
 
-    fun buildReportText(lastCrashText: String?): String = buildString {
+    fun buildReportText(lastCrashText: String?, lastAnrText: String? = null): String = buildString {
         appendLine("=== VeloPlay Diagnostics ===")
         appendLine("App Version: $appVersionName (Code $appVersionCode)")
         appendLine("Android Version: $androidVersion (API $apiLevel)")
         appendLine("Device Model: $deviceModel")
         appendLine("Safe Mode: ${if (safeModeEnabled) "ON" else "OFF"}")
         appendLine("Media Permissions: $grantedMediaPermissions")
+        appendLine("All Files Access: ${if (allFilesAccessGranted) "Granted" else "Not granted"}")
         appendLine("Notification Permission: $notificationPermissionState")
         appendLine("Promoted Notifications: $promotedNotificationsAllowed")
         appendLine("Media3 / ExoPlayer Version: $media3Version")
         appendLine("Library Items: $totalLibraryItems ($videoCount videos, $audioCount audio)")
         appendLine("Signing Cert SHA-256: $signingCertSha256")
+        if (!lastPlaybackError.isNullOrBlank()) {
+            appendLine()
+            appendLine("=== Last Playback Error ===")
+            appendLine(lastPlaybackError.trim())
+        }
+        appendLine()
+        appendLine("=== Last ANR Report ===")
+        if (lastAnrText.isNullOrBlank()) {
+            appendLine("None")
+        } else {
+            appendLine(lastAnrText.trim())
+        }
         appendLine()
         appendLine("=== Last Crash Report ===")
         if (lastCrashText.isNullOrBlank()) {
@@ -50,6 +65,14 @@ data class DiagnosticsSnapshot(
 }
 
 object DiagnosticsHelper {
+
+    @Volatile
+    var lastPlaybackError: String? = null
+        private set
+
+    fun recordPlaybackError(errorText: String?) {
+        lastPlaybackError = errorText?.take(2000)
+    }
 
     fun collectSnapshot(
         context: Context,
@@ -79,6 +102,16 @@ object DiagnosticsHelper {
         val versionCode = runCatching { BuildConfig.VERSION_CODE }.getOrDefault(0)
         val media3Ver = runCatching { MediaLibraryInfo.VERSION }.getOrDefault("unknown")
         val certSha = readSigningCertSha256(context)
+        val allFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            runCatching {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+        }
 
         return DiagnosticsSnapshot(
             appVersionName = versionName,
@@ -94,10 +127,14 @@ object DiagnosticsHelper {
             audioCount = audioCount,
             signingCertSha256 = certSha,
             safeModeEnabled = safeModeEnabled,
+            allFilesAccessGranted = allFiles,
+            lastPlaybackError = lastPlaybackError,
         )
     }
 
     fun readLastCrashText(context: Context): String? = VeloPlayApp.readLastCrash(context)
+
+    fun readLastAnrText(context: Context): String? = VeloPlayApp.readLastAnr(context)
 
     private fun buildGrantedMediaPermissionsSummary(context: Context): String {
         val granted = mutableListOf<String>()

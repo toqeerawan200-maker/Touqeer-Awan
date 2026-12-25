@@ -53,35 +53,6 @@ class PlaybackService : MediaSessionService() {
             } ?: return
         player = primary
 
-        // Secondary audio-only ExoPlayer dedicated to dual-player equal-power crossfades
-        crossfadePlayer = runCatching {
-            val fadeRenderersFactory = DefaultRenderersFactory(this)
-                .setEnableDecoderFallback(true)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
-
-            val fadeLoadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    /* minBufferMs = */ 8_000,
-                    /* maxBufferMs = */ 20_000,
-                    /* bufferForPlaybackMs = */ 600,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_200,
-                )
-                .build()
-
-            ExoPlayer.Builder(this, fadeRenderersFactory)
-                .setLoadControl(fadeLoadControl)
-                .apply {
-                    if (audioAttributes != null) {
-                        setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                    }
-                }
-                .setWakeMode(C.WAKE_MODE_LOCAL)
-                .build()
-                .also { it.volume = 0f }
-        }.onFailure {
-            Log.w(TAG, "Crossfade player init failed; software fade fallback stays active", it)
-        }.getOrNull()
-
         val sessionActivityIntent = runCatching {
             PendingIntent.getActivity(
                 this,
@@ -109,7 +80,7 @@ class PlaybackService : MediaSessionService() {
         }.getOrNull()
 
         runCatching {
-            app.container.playerController.bindLocalPlayer(primary, crossfadePlayer)
+            app.container.playerController.bindLocalPlayer(primary, null)
             app.container.playerController.onDecoderModeRequested = { mode ->
                 if (mode != activeDecoderMode) {
                     switchDecoderMode(mode)
@@ -117,6 +88,37 @@ class PlaybackService : MediaSessionService() {
             }
         }.onFailure {
             Log.w(TAG, "Local player binding failed", it)
+        }
+
+        // Defer secondary crossfade ExoPlayer & notification channel creation so onCreate() returns immediately
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (player !== primary) return@post
+            runCatching { app.container.livePillNotificationManager.ensureChannelAsync() }
+            if (crossfadePlayer == null) {
+                crossfadePlayer = runCatching {
+                    val fadeRenderersFactory = DefaultRenderersFactory(this)
+                        .setEnableDecoderFallback(true)
+                        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+                    val fadeLoadControl = DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(8_000, 20_000, 600, 1_200)
+                        .build()
+                    ExoPlayer.Builder(this, fadeRenderersFactory)
+                        .setLoadControl(fadeLoadControl)
+                        .apply {
+                            if (audioAttributes != null) {
+                                setAudioAttributes(audioAttributes, false)
+                            }
+                        }
+                        .setWakeMode(C.WAKE_MODE_LOCAL)
+                        .build()
+                        .also { it.volume = 0f }
+                }.onFailure {
+                    Log.w(TAG, "Deferred crossfade player init failed", it)
+                }.getOrNull()
+                if (crossfadePlayer != null) {
+                    runCatching { app.container.playerController.bindLocalPlayer(primary, crossfadePlayer) }
+                }
+            }
         }
     }
 

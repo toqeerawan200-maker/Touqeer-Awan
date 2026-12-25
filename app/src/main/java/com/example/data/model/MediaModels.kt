@@ -7,11 +7,40 @@ enum class MediaKind {
     AUDIO,
 }
 
-enum class ThemeMode(val label: String, val urduLabel: String) {
-    ISLAMIC_EMERALD("Emerald & Gold", "زمردی اور سونا"),
-    ISLAMIC_NIGHT("Mashrabiya Night", "مشربیہ نائٹ"),
-    AMOLED("AMOLED Black", "خالص سیاہ"),
-    LIGHT("Classic Light", "کلاسک لائٹ"),
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    AMOLED("AMOLED"),
+}
+
+enum class AccentColor(val label: String, val swatchArgb: Long) {
+    EMERALD("Emerald", 0xFF10B981L),
+    TEAL("Teal", 0xFF14B8A6L),
+    GOLD("Gold", 0xFFD4AF37L),
+    BLUE("Blue", 0xFF3B82F6L),
+    ROSE("Rose", 0xFFF43F5EL),
+}
+
+enum class FontSizeScale(val label: String, val scale: Float) {
+    SMALL("Small", 0.90f),
+    DEFAULT("Default", 1.00f),
+    LARGE("Large", 1.12f),
+    EXTRA_LARGE("Extra Large", 1.24f),
+}
+
+enum class AppLanguage(val label: String, val nativeLabel: String, val tag: String) {
+    SYSTEM("System Default", "System", ""),
+    EN("English", "English", "en"),
+    UR("Urdu", "اردو", "ur"),
+    AR("Arabic", "العربية", "ar"),
+    HI("Hindi", "हिन्दी", "hi"),
+}
+
+enum class HdrMode(val label: String) {
+    AUTO("Auto"),
+    FORCE_SDR("Always tone-map to SDR"),
+    OFF("Off"),
 }
 
 enum class AudioTapMode(val label: String) {
@@ -20,29 +49,29 @@ enum class AudioTapMode(val label: String) {
 }
 
 enum class VisualizerStyle(val label: String, val urduLabel: String) {
-    RADIAL("Radial Halo", "دائروی لہریں"),
-    BARS("Spectrum Bars", "اسپیکٹرم بارز"),
-    MIRROR_WAVE("Mirror Wave", "آئینہ ویو"),
-    RIBBON("Smooth Ribbon", "ریشم ربن"),
+    RADIAL("Radial Halo", "Radial Halo"),
+    BARS("Spectrum Bars", "Spectrum Bars"),
+    MIRROR_WAVE("Mirror Wave", "Mirror Wave"),
+    RIBBON("Smooth Ribbon", "Smooth Ribbon"),
 }
 
 enum class DecoderMode(val label: String, val urduLabel: String) {
-    AUTO("HW+ Auto", "خودکار (HW+)"),
-    HARDWARE("HW Decoder", "ہارڈویئر (HW)"),
-    SOFTWARE("SW Decoder", "سافٹ ویئر (SW)"),
+    AUTO("HW+ Auto", "HW+ Auto"),
+    HARDWARE("Hardware (HW)", "Hardware (HW)"),
+    SOFTWARE("Software (SW)", "Software (SW)"),
 }
 
 enum class HudStyle(val label: String, val urduLabel: String) {
-    EDGE_CAPSULE("Edge Capsules", "جدید سائیڈ بار"),
-    MINIMAL_PILL("Minimal Pill", "ہلکا جدید پِل"),
-    CLASSIC_CENTER("Classic Center", "کلاسک درمیانی"),
+    EDGE_CAPSULE("Edge Capsules", "Edge Capsules"),
+    MINIMAL_PILL("Minimal Pill", "Minimal Pill"),
+    CLASSIC_CENTER("Classic Center", "Classic Center"),
 }
 
 enum class AppLogoOption(val label: String, val urduLabel: String, val subtitle: String) {
-    EMERALD_GOLD("Emerald & Gold", "زمردی اور سونا", "Crescent wave emblem"),
-    OBSIDIAN_PRISM("Obsidian Prism", "سیاہ پرزم گولڈ", "Glass prism equalizer"),
-    SAPPHIRE_WAVE("Sapphire Wave", "نیلا ساپھائر", "Acoustic aperture ring"),
-    LEGACY_CRESCENT("Classic Emblem", "کلاسک لوگو", "Original VeloPlay mark"),
+    EMERALD_GOLD("Emerald & Gold", "Emerald & Gold", "Modern acoustic mark"),
+    OBSIDIAN_PRISM("Obsidian Prism", "Obsidian Prism", "Glass prism equalizer"),
+    SAPPHIRE_WAVE("Sapphire Wave", "Sapphire Wave", "Acoustic aperture ring"),
+    LEGACY_CRESCENT("Classic Emblem", "Classic Emblem", "Original VeloPlay mark"),
 }
 
 @Immutable
@@ -61,6 +90,24 @@ data class PlaybackPreferences(
     val appLogoOption: AppLogoOption = AppLogoOption.EMERALD_GOLD,
     val autoCheckUpdates: Boolean = true,
     val updateManifestUrl: String = "",
+    // New M3 redesign / Language / HDR / Library preferences
+    val accentColor: AccentColor = AccentColor.EMERALD,
+    val dynamicColorEnabled: Boolean = false,
+    val fontSizeScale: FontSizeScale = FontSizeScale.DEFAULT,
+    val boldTextEnabled: Boolean = true,
+    val showTabLabels: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val hdrMode: HdrMode = HdrMode.AUTO,
+    val replayGainEnabled: Boolean = true,
+    val safTreeUris: Set<String> = emptySet(),
+    val backgroundAudioEnabled: Boolean = true,
+    // ANR diagnostics & hidden developer options
+    val developerOptionsUnlocked: Boolean = false,
+    val slowMainThreadLogEnabled: Boolean = false,
+    // Phase 5 playback ergonomics
+    val nextEpisodeAutoPlay: Boolean = true,
+    val shakeToSkipEnabled: Boolean = false,
+    val autoResumeOnHeadsetReconnect: Boolean = false,
 ) {
     val crossfadeDurationMs: Long get() = crossfadeDurationSec.coerceIn(1, 12) * 1000L
 }
@@ -117,6 +164,12 @@ data class MediaItemData(
     val albumId: Long = 0L,
     val albumArtUri: String? = null,
     val isExternal: Boolean = false,
+    val isHidden: Boolean = false,
+    val isHdr: Boolean = false,
+    val hdrLabel: String? = null,
+    val bitrateKbps: Int = 0,
+    val codecLabel: String? = null,
+    val filePath: String? = null,
 ) {
     val resolutionLabel: String?
         get() = when {
@@ -128,8 +181,11 @@ data class MediaItemData(
         }
 
     val extensionLabel: String
-        get() = mimeType.substringAfter("/", "").uppercase().takeIf { it.isNotBlank() && it != "*" }
-            ?: if (kind == MediaKind.VIDEO) "VIDEO" else "AUDIO"
+        get() {
+            val fromPath = filePath?.substringAfterLast('.', "")?.uppercase()?.takeIf { it.length in 2..5 }
+            val fromMime = mimeType.substringAfter("/", "").uppercase().takeIf { it.isNotBlank() && it != "*" }
+            return fromPath ?: fromMime ?: if (kind == MediaKind.VIDEO) "VIDEO" else "AUDIO"
+        }
 }
 
 @Immutable
@@ -138,6 +194,7 @@ data class MediaFolder(
     val path: String,
     val items: List<MediaItemData>,
     val kind: MediaKind,
+    val containsHidden: Boolean = false,
 ) {
     val count: Int get() = items.size
     val totalSizeBytes: Long get() = items.sumOf { it.sizeBytes }
@@ -238,6 +295,7 @@ data class EqualizerUiState(
     val voiceClarity: Boolean = false,
     val nightMode: Boolean = false,
     val volumeBoostPercent: Int = 100, // 0..300%
+    val replayGainDb: Float = 0f,
     val hardwareSupported: Boolean = true,
 ) {
     val isBoostedOver100: Boolean get() = volumeBoostPercent > 100

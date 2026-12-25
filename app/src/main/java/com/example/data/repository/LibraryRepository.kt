@@ -1,13 +1,19 @@
 package com.example.data.repository
 
 import com.example.data.local.FavoriteEntity
+import com.example.data.local.FolderPrefEntity
 import com.example.data.local.LibraryDao
 import com.example.data.local.LockedMediaEntity
 import com.example.data.local.MediaTagEntity
+import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaybackProgressEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
+import com.example.data.local.RecycleBinEntity
 import com.example.data.local.SettingsStore
+import com.example.data.local.StreamHistoryEntity
+import com.example.data.local.VideoBookmarkEntity
+import com.example.data.local.VideoTrackPrefsEntity
 import com.example.data.model.AppLogoOption
 import com.example.data.model.AudioTapMode
 import com.example.data.model.DecoderMode
@@ -98,6 +104,15 @@ class LibraryRepository(
     val equalizerState: Flow<EqualizerUiState> = settings.equalizerState
     val safeModeEnabled: Flow<Boolean> = settings.safeModeEnabled
     val lastSuccessfulPlaybackMs: Flow<Long> = settings.lastSuccessfulPlaybackMs
+    val recycleBinItems: Flow<List<RecycleBinEntity>> = dao.observeRecycleBin()
+    val recycleBinUris: Flow<Set<String>> = dao.observeRecycleBin().map { rows ->
+        rows.mapTo(mutableSetOf()) { it.uri }
+    }
+    val playbackHistory: Flow<List<PlaybackHistoryEntity>> = dao.observeHistory()
+    val streamHistory: Flow<List<StreamHistoryEntity>> = dao.observeStreamHistory()
+    val folderPrefs: Flow<Map<String, FolderPrefEntity>> = dao.observeFolderPrefs().map { rows ->
+        rows.associateBy { it.key }
+    }
 
     fun observePlaylistItems(playlistId: Long): Flow<List<MediaItemData>> {
         return dao.observePlaylistItems(playlistId).map { rows ->
@@ -197,6 +212,18 @@ class LibraryRepository(
     }
 
     suspend fun setThemeMode(mode: ThemeMode) = settings.setThemeMode(mode)
+    suspend fun setAccentColor(color: com.example.data.model.AccentColor) = settings.setAccentColor(color)
+    suspend fun setDynamicColorEnabled(enabled: Boolean) = settings.setDynamicColorEnabled(enabled)
+    suspend fun setFontSizeScale(scale: com.example.data.model.FontSizeScale) = settings.setFontSizeScale(scale)
+    suspend fun setBoldTextEnabled(enabled: Boolean) = settings.setBoldTextEnabled(enabled)
+    suspend fun setShowTabLabels(enabled: Boolean) = settings.setShowTabLabels(enabled)
+    suspend fun setAppLanguage(language: com.example.data.model.AppLanguage) = settings.setAppLanguage(language)
+    suspend fun setHdrMode(mode: com.example.data.model.HdrMode) = settings.setHdrMode(mode)
+    suspend fun setReplayGainEnabled(enabled: Boolean) = settings.setReplayGainEnabled(enabled)
+    suspend fun setBackgroundAudioEnabled(enabled: Boolean) = settings.setBackgroundAudioEnabled(enabled)
+    suspend fun addSafTreeUri(uriString: String) = settings.addSafTreeUri(uriString)
+    suspend fun removeSafTreeUri(uriString: String) = settings.removeSafTreeUri(uriString)
+    suspend fun resetSettingsToDefaults() = settings.resetSettingsToDefaults()
     suspend fun setSubtitleScale(sizeSp: Float) = settings.setSubtitleScale(sizeSp)
     suspend fun setSubtitleBgOpacity(opacity: Float) = settings.setSubtitleBgOpacity(opacity)
     suspend fun setSubtitleTextColorArgb(argb: Long) = settings.setSubtitleTextColorArgb(argb)
@@ -236,6 +263,95 @@ class LibraryRepository(
     suspend fun setSafeModeEnabled(enabled: Boolean) = settings.setSafeModeEnabled(enabled)
     suspend fun enableSafeModeAndDisableHeavyFeatures() = settings.enableSafeModeAndDisableHeavyFeatures()
     suspend fun disableSafeModeAndRestoreDefaults(nowMs: Long) = settings.disableSafeModeAndRestoreDefaults(nowMs)
+    suspend fun setDeveloperOptionsUnlocked(unlocked: Boolean) = settings.setDeveloperOptionsUnlocked(unlocked)
+    suspend fun setSlowMainThreadLogEnabled(enabled: Boolean) = settings.setSlowMainThreadLogEnabled(enabled)
+    suspend fun setNextEpisodeAutoPlay(enabled: Boolean) = settings.setNextEpisodeAutoPlay(enabled)
+    suspend fun setShakeToSkipEnabled(enabled: Boolean) = settings.setShakeToSkipEnabled(enabled)
+    suspend fun setAutoResumeOnHeadsetReconnect(enabled: Boolean) = settings.setAutoResumeOnHeadsetReconnect(enabled)
+
+    // Recycle Bin (30-day retention)
+    suspend fun moveToRecycleBin(item: MediaItemData) {
+        dao.upsertRecycleBinItem(
+            RecycleBinEntity(
+                uri = item.uri,
+                title = item.title,
+                subtitle = item.artistOrFolder,
+                folderName = item.folderName,
+                kind = item.kind.name,
+                durationMs = item.durationMs,
+                sizeBytes = item.sizeBytes,
+            ),
+        )
+    }
+
+    suspend fun restoreFromRecycleBin(uri: String) = dao.deleteFromRecycleBin(uri)
+    suspend fun emptyRecycleBin() = dao.emptyRecycleBin()
+    suspend fun purgeExpiredRecycleBin() {
+        val thirtyDaysMs = 30L * 24L * 60L * 60L * 1000L
+        dao.purgeExpiredRecycleBin(System.currentTimeMillis() - thirtyDaysMs)
+    }
+
+    // Video Bookmarks
+    fun observeBookmarks(uri: String): Flow<List<VideoBookmarkEntity>> = dao.observeBookmarksForUri(uri)
+    suspend fun addBookmark(uri: String, positionMs: Long, label: String) {
+        dao.insertBookmark(VideoBookmarkEntity(uri = uri, positionMs = positionMs.coerceAtLeast(0L), label = label.trim().ifBlank { "Bookmark" }))
+    }
+    suspend fun deleteBookmark(id: Long) = dao.deleteBookmark(id)
+
+    // Playback History
+    suspend fun recordHistory(item: MediaItemData) {
+        dao.upsertHistory(
+            PlaybackHistoryEntity(
+                uri = item.uri,
+                title = item.title,
+                subtitle = item.artistOrFolder,
+                folderName = item.folderName,
+                kind = item.kind.name,
+                durationMs = item.durationMs,
+            ),
+        )
+    }
+    suspend fun clearHistory() = dao.clearHistory()
+
+    // Network Stream History
+    suspend fun recordStreamHistory(url: String, title: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        dao.upsertStreamHistory(StreamHistoryEntity(url = cleanUrl, title = title.trim().ifBlank { cleanUrl }))
+    }
+    suspend fun deleteStreamHistory(url: String) = dao.deleteStreamHistory(url)
+
+    // Per-video remembered speed/subtitle/audio
+    suspend fun getVideoTrackPrefs(uri: String): VideoTrackPrefsEntity? = dao.getVideoTrackPrefs(uri)
+    suspend fun saveVideoSpeed(uri: String, speed: Float) {
+        val prev = dao.getVideoTrackPrefs(uri)
+        dao.upsertVideoTrackPrefs(
+            (prev ?: VideoTrackPrefsEntity(uri = uri)).copy(
+                speed = speed.coerceIn(0.25f, 4.0f),
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    // Per-folder sort & EQ preset
+    suspend fun saveFolderSort(folderKey: String, sortName: String) {
+        val prev = dao.getFolderPref(folderKey)
+        dao.upsertFolderPref(
+            (prev ?: FolderPrefEntity(key = folderKey)).copy(
+                sortOption = sortName,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+    suspend fun saveFolderEqPreset(folderKey: String, presetName: String) {
+        val prev = dao.getFolderPref(folderKey)
+        dao.upsertFolderPref(
+            (prev ?: FolderPrefEntity(key = folderKey)).copy(
+                eqPresetName = presetName,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
 
     private fun FavoriteEntity.toMediaItem(): MediaItemData {
         val mediaKind = runCatching { MediaKind.valueOf(kind) }.getOrDefault(MediaKind.AUDIO)

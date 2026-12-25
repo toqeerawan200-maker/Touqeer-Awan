@@ -52,6 +52,21 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import com.example.data.model.AccentColor
+import com.example.data.model.AppLanguage
+import com.example.data.model.FontSizeScale
+import com.example.data.model.HdrMode
+import com.example.data.repository.HiddenMediaScanner
+import com.example.data.local.PlaybackHistoryEntity
+import com.example.data.local.RecycleBinEntity
+import com.example.data.local.StreamHistoryEntity
+import com.example.player.DuplicateFinder
+import com.example.player.DuplicateGroup
+import com.example.player.M3uPlaylistHelper
+import com.example.player.PlaybackPositionState
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -71,7 +86,10 @@ data class LibraryUiState(
     val videoFolders: List<MediaFolder> = emptyList(),
     val audioTracks: List<MediaItemData> = emptyList(),
     val audioFolders: List<MediaFolder> = emptyList(),
+    val continueWatching: List<MediaItemData> = emptyList(),
+    val recentlyPlayed: List<MediaItemData> = emptyList(),
     val isScanning: Boolean = false,
+    val scanCount: Int = 0,
     val hasMediaPermission: Boolean = false,
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.DATE_DESC,
@@ -99,6 +117,7 @@ sealed interface SelfTestState {
     data class Error(val message: String) : SelfTestState
 }
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private val repo = container.libraryRepository
@@ -124,9 +143,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var preMuteSystemVolume: Int = 1
 
     val playbackState: StateFlow<PlaybackUiState> = playerController.uiState
+    val positionState: StateFlow<PlaybackPositionState> = playerController.positionState
 
     val themeMode: StateFlow<ThemeMode> = repo.themeMode
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.ISLAMIC_EMERALD)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ThemeMode.DARK)
 
     val subtitleDefaults: StateFlow<SubtitleSettings> = repo.subtitleSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SubtitleSettings())
@@ -174,9 +194,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _liveEqualizerState = MutableStateFlow(EqualizerUiState())
     val equalizerState: StateFlow<EqualizerUiState> = _liveEqualizerState.asStateFlow()
+    private val eqAudioApplyFlow = MutableSharedFlow<EqualizerUiState>(
+        replay = 0,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private var eqPersistJob: Job? = null
     @Volatile
     private var lastLocalEqMutationMs: Long = 0L
+
+    private val _scanCount = MutableStateFlow(0)
+    private val _thumbnailCacheBytes = MutableStateFlow(0L)
+    val thumbnailCacheBytes: StateFlow<Long> = _thumbnailCacheBytes.asStateFlow()
 
     private val _updateState = MutableStateFlow<UpdateCheckResult>(UpdateCheckResult.Idle)
     val updateState: StateFlow<UpdateCheckResult> = _updateState.asStateFlow()
@@ -216,15 +245,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val progressMap: StateFlow<Map<String, PlaybackProgressEntity>> = repo.progressMap
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    // Run filtering, vault hiding, tag overrides, sorting & folder grouping off the main thread
+    // Run filtering, vault hiding, tag overrides, sorting, folder grouping & Continue Watching off the main thread
     val libraryState: StateFlow<LibraryUiState> = combine(
-        combine(_rawVideos, _rawAudio, _isScanning, _hasPermission) { v, a, s, p ->
-            RawMediaSnapshot(v, a, s, p)
+        combine(_rawVideos, _rawAudio, _isScanning, _hasPermission, _scanCount) { v, a, s, p, c ->
+            RawMediaSnapshot(v, a, s, p, c)
         },
         combine(_searchQuery, _sortOption, _isVideoGrid) { q, s, g -> Triple(q, s, g) },
         lockedUris,
         mediaTagsMap,
-    ) { snapshot, (query, sort, isGrid), hiddenUris, tags ->
+        progressMap,
+    ) { snapshot, (query, sort, isGrid), hiddenUris, tags, progress ->
         val visibleVideos = snapshot.videos
             .filterNot { hiddenUris.contains(it.uri) }
             .map { item -> tags[item.uri]?.let { t -> item.copy(title = t.title.ifBlank { item.title }, artistOrFolder = t.artist.ifBlank { item.artistOrFolder }) } ?: item }
@@ -235,12 +265,29 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val filteredVideos = applyFilterAndSort(visibleVideos, query, sort)
         val filteredAudio = applyFilterAndSort(visibleAudio, query, sort)
 
+        val videoByUri = visibleVideos.associateBy { it.uri }
+        val audioByUri = visibleAudio.associateBy { it.uri }
+        val sortedProgress = progress.values.sortedByDescending { it.updatedAt }
+        val continueWatching = sortedProgress
+            .mapNotNull { prog ->
+                val v = videoByUri[prog.uri] ?: return@mapNotNull null
+                if (prog.durationMs > 0L && prog.positionMs in (prog.durationMs * 0.03).toLong()..(prog.durationMs * 0.95).toLong()) v
+                else null
+            }
+            .take(15)
+        val recentlyPlayed = sortedProgress
+            .mapNotNull { prog -> videoByUri[prog.uri] ?: audioByUri[prog.uri] }
+            .take(20)
+
         LibraryUiState(
             videos = filteredVideos,
             videoFolders = repo.scanner.groupByFolder(filteredVideos, MediaKind.VIDEO),
             audioTracks = filteredAudio,
             audioFolders = repo.scanner.groupByFolder(filteredAudio, MediaKind.AUDIO),
+            continueWatching = continueWatching,
+            recentlyPlayed = recentlyPlayed,
             isScanning = snapshot.isScanning,
+            scanCount = snapshot.scanCount,
             hasMediaPermission = snapshot.hasPermission,
             searchQuery = query,
             sortOption = sort,
@@ -259,9 +306,30 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _pendingPlaylistItem = MutableStateFlow<MediaItemData?>(null)
     val pendingPlaylistItem: StateFlow<MediaItemData?> = _pendingPlaylistItem.asStateFlow()
 
+    val recycleBinItems: StateFlow<List<RecycleBinEntity>> = repo.recycleBinItems
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val playbackHistory: StateFlow<List<PlaybackHistoryEntity>> = repo.playbackHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val streamHistory: StateFlow<List<StreamHistoryEntity>> = repo.streamHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _duplicateGroups = MutableStateFlow<List<DuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<DuplicateGroup>> = _duplicateGroups.asStateFlow()
+
     init {
         playerController.connect()
-        viewModelScope.launch {
+        playerController.onPlaybackItemStarted = { item ->
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { repo.recordHistory(item) }
+            }
+        }
+        playerController.onLookupSavedSpeed = { uri ->
+            runCatching { repo.getVideoTrackPrefs(uri)?.speed }.getOrNull()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.purgeExpiredRecycleBin() }
             runCatching {
                 val crashTs = VeloPlayApp.lastCrashTimestampMs(container.appContext)
                 val lastGoodTs = repo.getLastSuccessfulPlaybackMs()
@@ -284,8 +352,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.Default) {
+            eqAudioApplyFlow
+                .debounce(28L)
+                .collect { state ->
+                    runCatching { container.audioFxEngine.applyState(state) }
+                }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _thumbnailCacheBytes.value = VeloPlayApp.getThumbnailCacheBytes(container.appContext)
+        }
         viewModelScope.launch {
             repo.playbackPreferences.collect { prefs ->
+                container.audioFxEngine.setReplayGainEnabled(prefs.replayGainEnabled)
+                VeloPlayApp.setSlowMainThreadLoggingEnabled(prefs.slowMainThreadLogEnabled)
                 if (!autoUpdateChecked && prefs.autoCheckUpdates && prefs.updateManifestUrl.isNotBlank()) {
                     autoUpdateChecked = true
                     val res = UpdateChecker.check(
@@ -318,37 +398,78 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (forceIncludeHiddenOverride == null && _isScanning.value) return
         scanJob?.cancel()
         val includeHidden = forceIncludeHiddenOverride ?: playbackPreferences.value.showHiddenFiles
+        val safTrees = playbackPreferences.value.safTreeUris
         scanJob = viewModelScope.launch {
             _isScanning.value = true
+            _scanCount.value = 0
             try {
-                val videoAccumulator = ArrayList<MediaItemData>(128)
-                val audioAccumulator = ArrayList<MediaItemData>(128)
+                val videoMap = LinkedHashMap<String, MediaItemData>(256)
+                val audioMap = LinkedHashMap<String, MediaItemData>(256)
+                val lock = Any()
                 if (forceIncludeHiddenOverride != null) {
                     _rawVideos.value = emptyList()
                     _rawAudio.value = emptyList()
                 }
+                fun emitVideos(chunk: List<MediaItemData>) {
+                    synchronized(lock) {
+                        for (item in chunk) {
+                            val key = HiddenMediaScanner.normalizedDedupKey(item)
+                            if (!videoMap.containsKey(key)) videoMap[key] = item
+                        }
+                        _rawVideos.value = videoMap.values.toList()
+                        _scanCount.value = videoMap.size + audioMap.size
+                    }
+                }
+                fun emitAudio(chunk: List<MediaItemData>) {
+                    synchronized(lock) {
+                        for (item in chunk) {
+                            val key = HiddenMediaScanner.normalizedDedupKey(item)
+                            if (!audioMap.containsKey(key)) audioMap[key] = item
+                        }
+                        _rawAudio.value = audioMap.values.toList()
+                        _scanCount.value = videoMap.size + audioMap.size
+                    }
+                }
+
                 val videosJob = async(Dispatchers.IO) {
                     runCatching {
-                        repo.scanner.scanVideosChunked(batchSize = 40, includeHiddenFiles = includeHidden) { chunk ->
-                            synchronized(videoAccumulator) {
-                                videoAccumulator.addAll(chunk)
-                                _rawVideos.value = videoAccumulator.toList()
-                            }
+                        repo.scanner.scanVideosChunked(batchSize = 50, includeHiddenFiles = includeHidden) { chunk ->
+                            emitVideos(chunk)
                         }
                     }.onFailure { err -> if (err is CancellationException) throw err }
                 }
                 val audioJob = async(Dispatchers.IO) {
                     runCatching {
-                        repo.scanner.scanAudioChunked(batchSize = 40, includeHiddenFiles = includeHidden) { chunk ->
-                            synchronized(audioAccumulator) {
-                                audioAccumulator.addAll(chunk)
-                                _rawAudio.value = audioAccumulator.toList()
-                            }
+                        repo.scanner.scanAudioChunked(batchSize = 50, includeHiddenFiles = includeHidden) { chunk ->
+                            emitAudio(chunk)
                         }
                     }.onFailure { err -> if (err is CancellationException) throw err }
                 }
                 videosJob.await()
                 audioJob.await()
+
+                // Option A: All Files Access hidden folder scan (.nomedia & dot-folders)
+                if (includeHidden) {
+                    runCatching {
+                        HiddenMediaScanner.scanAllFilesHiddenChunked(
+                            context = container.appContext,
+                            onVideoChunk = { emitVideos(it) },
+                            onAudioChunk = { emitAudio(it) },
+                        )
+                    }.onFailure { err -> if (err is CancellationException) throw err }
+                }
+
+                // Option B: User-selected SAF folders
+                if (safTrees.isNotEmpty()) {
+                    runCatching {
+                        HiddenMediaScanner.scanSafTreesChunked(
+                            context = container.appContext,
+                            treeUris = safTrees,
+                            onVideoChunk = { emitVideos(it) },
+                            onAudioChunk = { emitAudio(it) },
+                        )
+                    }.onFailure { err -> if (err is CancellationException) throw err }
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } finally {
@@ -625,6 +746,201 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { repo.setAutoCheckUpdates(enabled) }
     }
 
+    fun setAccentColor(color: AccentColor) {
+        viewModelScope.launch { repo.setAccentColor(color) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setDynamicColorEnabled(enabled) }
+    }
+
+    fun setFontSizeScale(scale: FontSizeScale) {
+        viewModelScope.launch { repo.setFontSizeScale(scale) }
+    }
+
+    fun setBoldTextEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setBoldTextEnabled(enabled) }
+    }
+
+    fun setShowTabLabels(enabled: Boolean) {
+        viewModelScope.launch { repo.setShowTabLabels(enabled) }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch { repo.setAppLanguage(language) }
+    }
+
+    fun setHdrMode(mode: HdrMode) {
+        viewModelScope.launch { repo.setHdrMode(mode) }
+    }
+
+    fun setReplayGainEnabled(enabled: Boolean) {
+        container.audioFxEngine.setReplayGainEnabled(enabled)
+        viewModelScope.launch { repo.setReplayGainEnabled(enabled) }
+    }
+
+    fun setBackgroundAudioEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setBackgroundAudioEnabled(enabled) }
+    }
+
+    fun addSafTreeUri(uriString: String) {
+        viewModelScope.launch {
+            repo.addSafTreeUri(uriString)
+            scanMedia(forceIncludeHiddenOverride = playbackPreferences.value.showHiddenFiles)
+        }
+    }
+
+    fun removeSafTreeUri(uriString: String) {
+        viewModelScope.launch {
+            repo.removeSafTreeUri(uriString)
+            scanMedia(forceIncludeHiddenOverride = playbackPreferences.value.showHiddenFiles)
+        }
+    }
+
+    fun setVisualizerVisible(visible: Boolean) {
+        container.audioFxEngine.setVisualizerVisible(visible)
+    }
+
+    fun setDeveloperOptionsUnlocked(unlocked: Boolean) {
+        viewModelScope.launch { repo.setDeveloperOptionsUnlocked(unlocked) }
+    }
+
+    fun setSlowMainThreadLogEnabled(enabled: Boolean) {
+        VeloPlayApp.setSlowMainThreadLoggingEnabled(enabled)
+        viewModelScope.launch { repo.setSlowMainThreadLogEnabled(enabled) }
+    }
+
+    fun setNextEpisodeAutoPlay(enabled: Boolean) {
+        viewModelScope.launch { repo.setNextEpisodeAutoPlay(enabled) }
+    }
+
+    fun setShakeToSkipEnabled(enabled: Boolean) {
+        viewModelScope.launch { repo.setShakeToSkipEnabled(enabled) }
+    }
+
+    fun setAutoResumeOnHeadsetReconnect(enabled: Boolean) {
+        viewModelScope.launch { repo.setAutoResumeOnHeadsetReconnect(enabled) }
+    }
+
+    fun playStreamUrl(url: String, title: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        val lower = cleanUrl.lowercase()
+        val isAudio = lower.endsWith(".mp3") || lower.endsWith(".aac") || lower.endsWith(".ogg") ||
+            lower.endsWith(".flac") || lower.endsWith(".m4a") || lower.endsWith(".wav")
+        val item = MediaItemData(
+            id = cleanUrl.hashCode().toLong(),
+            uri = cleanUrl,
+            title = title.trim().ifBlank { "Network Stream" },
+            artistOrFolder = "Network Stream",
+            folderName = "Streams",
+            folderPath = "stream",
+            mimeType = when {
+                lower.endsWith(".m3u8") -> "application/x-mpegURL"
+                isAudio -> "audio/*"
+                else -> "video/*"
+            },
+            kind = if (isAudio) MediaKind.AUDIO else MediaKind.VIDEO,
+            durationMs = 0L,
+            sizeBytes = 0L,
+            dateAddedSec = System.currentTimeMillis() / 1000L,
+            isExternal = true,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.recordStreamHistory(cleanUrl, item.title) }
+        }
+        playerController.playSingle(item, asAudio = isAudio)
+    }
+
+    fun deleteStreamHistory(url: String) {
+        viewModelScope.launch(Dispatchers.IO) { repo.deleteStreamHistory(url) }
+    }
+
+    fun moveToRecycleBin(item: MediaItemData) {
+        viewModelScope.launch(Dispatchers.IO) { repo.moveToRecycleBin(item) }
+    }
+
+    fun restoreFromRecycleBin(uri: String) {
+        viewModelScope.launch(Dispatchers.IO) { repo.restoreFromRecycleBin(uri) }
+    }
+
+    fun emptyRecycleBin() {
+        viewModelScope.launch(Dispatchers.IO) { repo.emptyRecycleBin() }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) { repo.clearHistory() }
+    }
+
+    fun playUriFromLibrary(uri: String) {
+        val match = _rawVideos.value.firstOrNull { it.uri == uri }
+            ?: _rawAudio.value.firstOrNull { it.uri == uri }
+        if (match != null) {
+            playerController.playSingle(match)
+        } else {
+            runCatching { Uri.parse(uri) }.getOrNull()?.let { openExternalUri(it) }
+        }
+    }
+
+    fun runDuplicateScan(onDone: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val all = _rawVideos.value + _rawAudio.value
+            val groups = DuplicateFinder.findDuplicates(all)
+            _duplicateGroups.value = groups
+            onDone(groups.size)
+        }
+    }
+
+    fun importM3u(context: Context, uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = M3uPlaylistHelper.importFromUri(context, uri)
+            res.onSuccess { items ->
+                if (items.isEmpty()) {
+                    onResult("No playable items found in playlist.")
+                } else {
+                    val plId = withContext(Dispatchers.IO) {
+                        val id = repo.createPlaylist("Imported M3U")
+                        if (id > 0L) items.forEach { repo.addToPlaylist(id, it) }
+                        id
+                    }
+                    onResult(if (plId > 0L) "Imported ${items.size} items to playlist." else "Import finished.")
+                }
+            }.onFailure {
+                onResult("Could not read playlist file.")
+            }
+        }
+    }
+
+    fun exportM3u(context: Context, uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val items = _rawAudio.value + _rawVideos.value
+            val res = M3uPlaylistHelper.exportToUri(context, uri, items)
+            res.onSuccess { count -> onResult("Exported $count items to M3U.") }
+                .onFailure { onResult("Could not export playlist.") }
+        }
+    }
+
+    fun clearThumbnailCache(context: Context, onCleared: (Long) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val freed = VeloPlayApp.clearAllAppCache(context)
+            _thumbnailCacheBytes.value = 0L
+            withContext(Dispatchers.Main) { onCleared(freed) }
+        }
+    }
+
+    fun refreshThumbnailCacheSize(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _thumbnailCacheBytes.value = VeloPlayApp.getThumbnailCacheBytes(context)
+        }
+    }
+
+    fun resetSettingsToDefaults() {
+        viewModelScope.launch {
+            repo.resetSettingsToDefaults()
+            resetEqualizer()
+        }
+    }
+
     fun setUpdateManifestUrl(url: String) {
         viewModelScope.launch {
             repo.setUpdateManifestUrl(url.trim())
@@ -897,16 +1213,19 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private fun commitEqualizerState(next: EqualizerUiState, immediatePersist: Boolean = false) {
         lastLocalEqMutationMs = System.currentTimeMillis()
         _liveEqualizerState.value = next
-        container.audioFxEngine.applyState(next)
-        eqPersistJob?.cancel()
+        // Instant lock-free PCM boost + debounced (~28ms) hardware AudioFX apply on background thread
+        container.audioFxEngine.boostProcessor.boostPercent = next.volumeBoostPercent.coerceIn(0, 300)
+        eqAudioApplyFlow.tryEmit(next)
         if (immediatePersist) {
+            eqPersistJob?.cancel()
             eqPersistJob = viewModelScope.launch(Dispatchers.IO) { repo.saveEqualizer(next) }
-        } else {
-            eqPersistJob = viewModelScope.launch(Dispatchers.IO) {
-                delay(220L)
-                repo.saveEqualizer(next)
-            }
         }
+    }
+
+    fun persistEqualizerNow() {
+        val current = _liveEqualizerState.value
+        eqPersistJob?.cancel()
+        eqPersistJob = viewModelScope.launch(Dispatchers.IO) { repo.saveEqualizer(current) }
     }
 
     fun setEqualizerEnabled(enabled: Boolean) {
@@ -1002,6 +1321,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val audio: List<MediaItemData>,
         val isScanning: Boolean,
         val hasPermission: Boolean,
+        val scanCount: Int,
     )
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

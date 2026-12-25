@@ -8,12 +8,17 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AccentColor
+import com.example.data.model.AppLanguage
 import com.example.data.model.AppLogoOption
 import com.example.data.model.AudioTapMode
 import com.example.data.model.DecoderMode
 import com.example.data.model.EqualizerPresets
 import com.example.data.model.EqualizerUiState
+import com.example.data.model.FontSizeScale
+import com.example.data.model.HdrMode
 import com.example.data.model.HudStyle
 import com.example.data.model.PlaybackPreferences
 import com.example.data.model.ReverbPreset
@@ -32,6 +37,17 @@ class SettingsStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val ACCENT_COLOR = stringPreferencesKey("accent_color")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
+        val FONT_SIZE_SCALE = stringPreferencesKey("font_size_scale")
+        val BOLD_TEXT_ENABLED = booleanPreferencesKey("bold_text_enabled")
+        val SHOW_TAB_LABELS = booleanPreferencesKey("show_tab_labels")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val HDR_MODE = stringPreferencesKey("hdr_mode")
+        val REPLAY_GAIN_ENABLED = booleanPreferencesKey("replay_gain_enabled")
+        val SAF_TREE_URIS = stringSetPreferencesKey("saf_tree_uris")
+        val BACKGROUND_AUDIO_ENABLED = booleanPreferencesKey("background_audio_enabled")
+
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val SUBTITLE_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
         val SUBTITLE_TEXT_COLOR = longPreferencesKey("subtitle_text_color")
@@ -76,11 +92,18 @@ class SettingsStore(private val context: Context) {
         val VOLUME_BOOST = intPreferencesKey("volume_boost_pct")
         val SAFE_MODE_ENABLED = booleanPreferencesKey("safe_mode_enabled")
         val LAST_SUCCESSFUL_PLAYBACK_MS = longPreferencesKey("last_successful_playback_ms")
+        val DEVELOPER_OPTIONS_UNLOCKED = booleanPreferencesKey("developer_options_unlocked")
+        val SLOW_MAIN_THREAD_LOG_ENABLED = booleanPreferencesKey("slow_main_thread_log_enabled")
+        val NEXT_EPISODE_AUTO_PLAY = booleanPreferencesKey("next_episode_auto_play")
+        val SHAKE_TO_SKIP_ENABLED = booleanPreferencesKey("shake_to_skip_enabled")
+        val AUTO_RESUME_HEADSET = booleanPreferencesKey("auto_resume_headset")
     }
 
     val themeMode: Flow<ThemeMode> = context.veloDataStore.data.map { prefs ->
-        val raw = prefs[Keys.THEME_MODE] ?: ThemeMode.ISLAMIC_EMERALD.name
-        runCatching { ThemeMode.valueOf(raw) }.getOrDefault(ThemeMode.ISLAMIC_EMERALD)
+        when (val raw = prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name) {
+            "ISLAMIC_EMERALD", "ISLAMIC_NIGHT" -> ThemeMode.DARK
+            else -> runCatching { ThemeMode.valueOf(raw) }.getOrDefault(ThemeMode.DARK)
+        }
     }
 
     val subtitleSettings: Flow<SubtitleSettings> = context.veloDataStore.data.map { prefs ->
@@ -148,6 +171,19 @@ class SettingsStore(private val context: Context) {
         val logo = runCatching {
             AppLogoOption.valueOf(prefs[Keys.APP_LOGO_OPTION] ?: AppLogoOption.EMERALD_GOLD.name)
         }.getOrDefault(AppLogoOption.EMERALD_GOLD)
+        val accent = runCatching {
+            AccentColor.valueOf(prefs[Keys.ACCENT_COLOR] ?: AccentColor.EMERALD.name)
+        }.getOrDefault(AccentColor.EMERALD)
+        val fontScale = runCatching {
+            FontSizeScale.valueOf(prefs[Keys.FONT_SIZE_SCALE] ?: FontSizeScale.DEFAULT.name)
+        }.getOrDefault(FontSizeScale.DEFAULT)
+        val language = runCatching {
+            AppLanguage.valueOf(prefs[Keys.APP_LANGUAGE] ?: AppLanguage.SYSTEM.name)
+        }.getOrDefault(AppLanguage.SYSTEM)
+        val hdr = runCatching {
+            HdrMode.valueOf(prefs[Keys.HDR_MODE] ?: HdrMode.AUTO.name)
+        }.getOrDefault(HdrMode.AUTO)
+
         PlaybackPreferences(
             playWithOtherApps = prefs[Keys.PLAY_WITH_OTHER_APPS] ?: false,
             gaplessPlayback = prefs[Keys.GAPLESS_PLAYBACK] ?: true,
@@ -163,6 +199,21 @@ class SettingsStore(private val context: Context) {
             appLogoOption = logo,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
             updateManifestUrl = prefs[Keys.UPDATE_MANIFEST_URL].orEmpty(),
+            accentColor = accent,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false,
+            fontSizeScale = fontScale,
+            boldTextEnabled = prefs[Keys.BOLD_TEXT_ENABLED] ?: true,
+            showTabLabels = prefs[Keys.SHOW_TAB_LABELS] ?: true,
+            appLanguage = language,
+            hdrMode = hdr,
+            replayGainEnabled = prefs[Keys.REPLAY_GAIN_ENABLED] ?: true,
+            safTreeUris = prefs[Keys.SAF_TREE_URIS] ?: emptySet(),
+            backgroundAudioEnabled = prefs[Keys.BACKGROUND_AUDIO_ENABLED] ?: true,
+            developerOptionsUnlocked = prefs[Keys.DEVELOPER_OPTIONS_UNLOCKED] ?: false,
+            slowMainThreadLogEnabled = prefs[Keys.SLOW_MAIN_THREAD_LOG_ENABLED] ?: false,
+            nextEpisodeAutoPlay = prefs[Keys.NEXT_EPISODE_AUTO_PLAY] ?: true,
+            shakeToSkipEnabled = prefs[Keys.SHAKE_TO_SKIP_ENABLED] ?: false,
+            autoResumeOnHeadsetReconnect = prefs[Keys.AUTO_RESUME_HEADSET] ?: false,
         )
     }
 
@@ -208,6 +259,56 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.veloDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAccentColor(color: AccentColor) {
+        context.veloDataStore.edit { it[Keys.ACCENT_COLOR] = color.name }
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.DYNAMIC_COLOR_ENABLED] = enabled }
+    }
+
+    suspend fun setFontSizeScale(scale: FontSizeScale) {
+        context.veloDataStore.edit { it[Keys.FONT_SIZE_SCALE] = scale.name }
+    }
+
+    suspend fun setBoldTextEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.BOLD_TEXT_ENABLED] = enabled }
+    }
+
+    suspend fun setShowTabLabels(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SHOW_TAB_LABELS] = enabled }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.veloDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun setHdrMode(mode: HdrMode) {
+        context.veloDataStore.edit { it[Keys.HDR_MODE] = mode.name }
+    }
+
+    suspend fun setReplayGainEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.REPLAY_GAIN_ENABLED] = enabled }
+    }
+
+    suspend fun setBackgroundAudioEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.BACKGROUND_AUDIO_ENABLED] = enabled }
+    }
+
+    suspend fun addSafTreeUri(uriString: String) {
+        context.veloDataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS].orEmpty()
+            prefs[Keys.SAF_TREE_URIS] = current + uriString
+        }
+    }
+
+    suspend fun removeSafTreeUri(uriString: String) {
+        context.veloDataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS].orEmpty()
+            prefs[Keys.SAF_TREE_URIS] = current - uriString
+        }
     }
 
     suspend fun setSubtitleScale(sizeSp: Float) {
@@ -406,6 +507,42 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.LIVE_PILL_ENABLED] = true
             prefs[Keys.LIVE_UPDATE_NOTIF_ENABLED] = true
             prefs[Keys.VISUALIZER_ENABLED] = true
+        }
+    }
+
+    suspend fun setDeveloperOptionsUnlocked(unlocked: Boolean) {
+        context.veloDataStore.edit { it[Keys.DEVELOPER_OPTIONS_UNLOCKED] = unlocked }
+    }
+
+    suspend fun setSlowMainThreadLogEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SLOW_MAIN_THREAD_LOG_ENABLED] = enabled }
+    }
+
+    suspend fun setNextEpisodeAutoPlay(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.NEXT_EPISODE_AUTO_PLAY] = enabled }
+    }
+
+    suspend fun setShakeToSkipEnabled(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.SHAKE_TO_SKIP_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoResumeOnHeadsetReconnect(enabled: Boolean) {
+        context.veloDataStore.edit { it[Keys.AUTO_RESUME_HEADSET] = enabled }
+    }
+
+    suspend fun resetSettingsToDefaults() {
+        context.veloDataStore.edit { prefs ->
+            val pinHash = prefs[Keys.VAULT_PIN_HASH]
+            val pinSalt = prefs[Keys.VAULT_PIN_SALT]
+            val bio = prefs[Keys.VAULT_BIOMETRIC_ENABLED]
+            val lastOk = prefs[Keys.LAST_SUCCESSFUL_PLAYBACK_MS]
+            prefs.clear()
+            if (pinHash != null && pinSalt != null) {
+                prefs[Keys.VAULT_PIN_HASH] = pinHash
+                prefs[Keys.VAULT_PIN_SALT] = pinSalt
+            }
+            if (bio != null) prefs[Keys.VAULT_BIOMETRIC_ENABLED] = bio
+            if (lastOk != null) prefs[Keys.LAST_SUCCESSFUL_PLAYBACK_MS] = lastOk
         }
     }
 

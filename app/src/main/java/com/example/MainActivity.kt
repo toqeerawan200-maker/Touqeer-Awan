@@ -44,7 +44,18 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
-            VeloPlayTheme(themeMode = themeMode) {
+            val prefs by viewModel.playbackPreferences.collectAsStateWithLifecycle()
+            androidx.compose.runtime.LaunchedEffect(prefs.appLanguage) {
+                com.example.player.LocaleHelper.applySystemLocaleIfSupported(applicationContext, prefs.appLanguage)
+            }
+            VeloPlayTheme(
+                themeMode = themeMode,
+                accentColor = prefs.accentColor,
+                dynamicColorEnabled = prefs.dynamicColorEnabled,
+                fontSizeScale = prefs.fontSizeScale,
+                boldTextEnabled = prefs.boldTextEnabled,
+                appLanguage = prefs.appLanguage,
+            ) {
                 VeloPlayRoot(
                     viewModel = viewModel,
                     inPipMode = inPipMode,

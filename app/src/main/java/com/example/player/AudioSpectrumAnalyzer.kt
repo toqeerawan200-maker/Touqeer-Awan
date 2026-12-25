@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -39,10 +38,10 @@ data class VisualizerFrame(
 }
 
 /**
- * Lightweight, allocation-minimal PCM analyzer invoked inside BoostAudioProcessor.
- * Runs a fast 128-point Hann-windowed DFT (first 32 musical bins using log grouping)
- * plus downsampled waveform capture and smooth exponential attack/decay envelopes.
- * Throttled to ~45 Hz so it stays silky smooth without taxing the audio thread or GC.
+ * Allocation-free PCM analyzer invoked inside BoostAudioProcessor.
+ * Uses preallocated double-buffered output pools (zero per-frame array allocations),
+ * caps emissions to <= 30 Hz, and skips DFT computation completely when the visualizer
+ * is disabled or not visible on screen.
  */
 class AudioSpectrumAnalyzer {
 
@@ -50,7 +49,12 @@ class AudioSpectrumAnalyzer {
     val frames: StateFlow<VisualizerFrame> = _frames.asStateFlow()
 
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
+
+    @Volatile
+    var visible: Boolean = false
+
+    private val isActive: Boolean get() = enabled && visible
 
     private val fftSize = 128
     private val halfFft = fftSize / 2
@@ -69,35 +73,43 @@ class AudioSpectrumAnalyzer {
         FloatArray(fftSize) { n -> sin(2.0 * PI * k * n / fftSize).toFloat() }
     }
 
+    // Preallocated double buffers to avoid heap allocations on the audio thread
     private val rawBins = FloatArray(halfFft)
     private val smoothedBars = FloatArray(VisualizerFrame.BAR_COUNT)
     private val smoothedWave = FloatArray(VisualizerFrame.WAVE_COUNT)
+    private val wavePool = Array(2) { FloatArray(VisualizerFrame.WAVE_COUNT) }
+    private val barPool = Array(2) { FloatArray(VisualizerFrame.BAR_COUNT) }
+    private var poolIndex = 0
+
     private var smoothedEnergy = 0f
     private var smoothedBass = 0f
     private var lastEmitNanos = 0L
     private var sequenceCounter = 0L
 
-    // Throttle emissions to ~16ms (~60 FPS) for silky-smooth real-time waveform animation
-    private val minEmitIntervalNanos = 16_000_000L
+    // Hard cap at <= 30 Hz (33.3 ms minimum interval)
+    private val minEmitIntervalNanos = 33_333_333L
 
     fun onPcmSampleMono(sample: Float) {
-        if (!enabled) return
+        if (!isActive) return
         ringBuffer[ringWritePos] = sample.coerceIn(-1.5f, 1.5f)
         ringWritePos = (ringWritePos + 1) and (fftSize - 1)
     }
 
     fun maybeEmitFrame() {
-        if (!enabled) return
+        if (!isActive) return
         val now = System.nanoTime()
         if (now - lastEmitNanos < minEmitIntervalNanos) return
         lastEmitNanos = now
 
         val writeSnapshot = ringWritePos
+        val slot = poolIndex
+        poolIndex = slot xor 1
+        val waveOut = wavePool[slot]
+        val barsOut = barPool[slot]
 
         // Capture downsampled waveform & compute RMS energy
         var sumSq = 0f
-        val waveOut = FloatArray(VisualizerFrame.WAVE_COUNT)
-        val step = fftSize / VisualizerFrame.WAVE_COUNT // 2 samples per point
+        val step = fftSize / VisualizerFrame.WAVE_COUNT
         for (i in 0 until VisualizerFrame.WAVE_COUNT) {
             val idx = (writeSnapshot + i * step) and (fftSize - 1)
             val s = ringBuffer[idx]
@@ -129,8 +141,7 @@ class AudioSpectrumAnalyzer {
             rawBins[k] = mag.coerceIn(0f, 1.6f)
         }
 
-        // Map bins musically into 32 display bars (denser resolution in lows/mids, airy highs)
-        val barsOut = FloatArray(VisualizerFrame.BAR_COUNT)
+        // Map bins musically into 32 display bars
         for (i in 0 until VisualizerFrame.BAR_COUNT) {
             val ratio = i.toFloat() / (VisualizerFrame.BAR_COUNT - 1).toFloat()
             val binStart = (1 + (ratio * ratio * 46f).toInt()).coerceIn(1, halfFft - 1)
@@ -139,7 +150,6 @@ class AudioSpectrumAnalyzer {
             for (b in binStart..binEnd) {
                 if (rawBins[b] > peak) peak = rawBins[b]
             }
-            // Slight treble lift so high frequencies stay visually lively alongside bass hits
             val tilt = 0.88f + ratio * 1.05f
             val target = (peak * tilt).coerceIn(0f, 1f)
             val prev = smoothedBars[i]
@@ -152,7 +162,7 @@ class AudioSpectrumAnalyzer {
             barsOut[i] = next
         }
 
-        val bassTarget = ((barsOut[0] * 0.35f + barsOut[1] * 0.3f + barsOut[2] * 0.2f + barsOut[3] * 0.15f))
+        val bassTarget = (barsOut[0] * 0.35f + barsOut[1] * 0.3f + barsOut[2] * 0.2f + barsOut[3] * 0.15f)
             .coerceIn(0f, 1f)
         smoothedBass = if (bassTarget > smoothedBass) {
             smoothedBass * 0.26f + bassTarget * 0.74f
@@ -175,10 +185,14 @@ class AudioSpectrumAnalyzer {
         rawBins.fill(0f)
         smoothedBars.fill(0f)
         smoothedWave.fill(0f)
+        wavePool[0].fill(0f)
+        wavePool[1].fill(0f)
+        barPool[0].fill(0f)
+        barPool[1].fill(0f)
         smoothedEnergy = 0f
         smoothedBass = 0f
         ringWritePos = 0
         sequenceCounter++
-        _frames.value = VisualizerFrame(sequence = sequenceCounter)
+        _frames.value = VisualizerFrame.EMPTY
     }
 }

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -285,6 +287,7 @@ fun QueueBottomSheet(
     currentIndex: Int,
     onSelect: (Int) -> Unit,
     onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -357,6 +360,26 @@ fun QueueBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
+                        }
+                        if (idx > 0) {
+                            IconButton(onClick = { onMove(idx, idx - 1) }) {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = "Move up",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (idx < queue.lastIndex) {
+                            IconButton(onClick = { onMove(idx, idx + 1) }) {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Move down",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                         IconButton(onClick = { onRemove(idx) }) {
                             Icon(
@@ -476,4 +499,95 @@ fun SleepTimerSheet(
             }
         }
     }
+}
+
+@Composable
+fun MediaInfoDialog(
+    item: MediaItemData,
+    videoCodecOverride: String? = null,
+    audioCodecOverride: String? = null,
+    hdrLabelOverride: String? = null,
+    bitrateKbpsOverride: Int = 0,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.label_media_info)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoRow("Title", item.title)
+                InfoRow("Folder", item.folderName)
+                if (item.durationMs > 0L) InfoRow("Duration", formatDuration(item.durationMs))
+                if (item.sizeBytes > 0L) InfoRow("Size", formatFileSize(item.sizeBytes))
+                InfoRow("Format", item.extensionLabel)
+                if (item.width > 0 && item.height > 0) InfoRow("Resolution", "${item.width} × ${item.height}")
+                val hdr = hdrLabelOverride ?: item.hdrLabel
+                if (!hdr.isNullOrBlank()) InfoRow("Dynamic Range", hdr)
+                val vc = videoCodecOverride ?: item.codecLabel
+                if (!vc.isNullOrBlank()) InfoRow("Video Codec", vc)
+                if (!audioCodecOverride.isNullOrBlank()) InfoRow("Audio Codec", audioCodecOverride)
+                val br = if (bitrateKbpsOverride > 0) bitrateKbpsOverride else item.bitrateKbps
+                if (br > 0) InfoRow("Bitrate", "$br kbps")
+                InfoRow("Hidden", if (item.isHidden) "Yes" else "No")
+                InfoRow("Path", item.filePath ?: item.uri)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cd_close)) }
+        },
+    )
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun RenameMediaDialog(
+    currentTitle: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember(currentTitle) { mutableStateOf(currentTitle) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.label_rename)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                label = { Text("New name") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rename_media_input"),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(text.trim()) },
+                enabled = text.isNotBlank(),
+                modifier = Modifier.testTag("rename_media_confirm_btn"),
+            ) {
+                Text(stringResource(R.string.label_rename))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }

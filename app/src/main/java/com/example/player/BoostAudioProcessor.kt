@@ -28,6 +28,9 @@ class BoostAudioProcessor(
     var preampDb: Float = 0f
 
     @Volatile
+    var replayGainDb: Float = 0f
+
+    @Volatile
     var nightModeEnabled: Boolean = false
 
     @Volatile
@@ -76,7 +79,7 @@ class BoostAudioProcessor(
             }
 
             // Fast bypass when completely neutral, still tapping PCM for real-time visualizer
-            val isNeutral = boostPercent == 100 && preampDb == 0f && !nightModeEnabled && !voiceClarityEnabled
+            val isNeutral = boostPercent == 100 && preampDb == 0f && replayGainDb == 0f && !nightModeEnabled && !voiceClarityEnabled
             if (isNeutral) {
                 if (spectrumAnalyzer.enabled) {
                     tapNeutralSamples(inputBuffer, encoding, channelCount)
@@ -88,7 +91,7 @@ class BoostAudioProcessor(
             }
 
             val linearBoost = (boostPercent.coerceIn(0, 300) / 100f)
-            val preampGain = 10.0.pow((preampDb.coerceIn(-12f, 12f) / 20.0)).toFloat()
+            val preampGain = 10.0.pow(((preampDb.coerceIn(-12f, 12f) + replayGainDb.coerceIn(-12f, 12f)) / 20.0)).toFloat()
             val clarityLift = if (voiceClarityEnabled) 1.18f else 1.0f
             val totalGain = linearBoost * preampGain * clarityLift
             val softLimitActive = totalGain > 1.05f || nightModeEnabled

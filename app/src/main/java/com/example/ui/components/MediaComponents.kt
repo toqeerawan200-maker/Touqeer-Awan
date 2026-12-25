@@ -27,15 +27,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -174,20 +178,73 @@ fun MediaThumbnail(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (item.kind == MediaKind.VIDEO && item.resolutionLabel != null) {
+        if (item.kind == MediaKind.VIDEO && (item.resolutionLabel != null || item.isHdr || item.isHidden)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                item.resolutionLabel?.let { res ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = res,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                if (item.isHdr) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = item.hdrLabel ?: stringResource(R.string.label_hdr),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                if (item.isHidden) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.75f))
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        } else if (item.isHidden) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                    .padding(5.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
             ) {
                 Text(
-                    text = item.resolutionLabel!!,
+                    text = stringResource(R.string.label_hidden),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -246,6 +303,10 @@ fun VideoListRow(
     onAddToPlaylist: () -> Unit,
     onAddToQueue: () -> Unit,
     onLockToVault: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onShowInfo: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -366,6 +427,34 @@ fun VideoListRow(
                         text = { Text("Lock in Private Vault") },
                         leadingIcon = { Icon(Icons.Rounded.Lock, null) },
                         onClick = { menuExpanded = false; onLockToVault() },
+                    )
+                }
+                if (onShowInfo != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.label_media_info)) },
+                        leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                        onClick = { menuExpanded = false; onShowInfo() },
+                    )
+                }
+                if (onShare != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.label_share)) },
+                        leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                        onClick = { menuExpanded = false; onShare() },
+                    )
+                }
+                if (onRename != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.label_rename)) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { menuExpanded = false; onRename() },
+                    )
+                }
+                if (onDelete != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.cd_delete)) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menuExpanded = false; onDelete() },
                     )
                 }
             }

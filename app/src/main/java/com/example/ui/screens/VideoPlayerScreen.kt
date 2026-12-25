@@ -139,10 +139,14 @@ import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.foundation.layout.fillMaxHeight
+import android.hardware.display.DisplayManager
+import android.view.Display
+import androidx.compose.material.icons.rounded.Info
 import com.example.R
 import com.example.data.model.AspectResizeMode
 import com.example.data.model.AudioTrackInfo
 import com.example.data.model.DecoderMode
+import com.example.data.model.HdrMode
 import com.example.data.model.HudStyle
 import com.example.data.model.SubtitleTrackInfo
 import com.example.data.model.VideoFilterSettings
@@ -181,8 +185,11 @@ fun VideoPlayerScreen(
     showClockInFullscreen: Boolean,
     hudStyle: HudStyle,
     decoderMode: DecoderMode,
+    hdrMode: HdrMode = HdrMode.AUTO,
     inPipMode: Boolean,
     onCycleDecoderMode: () -> Unit,
+    onStepFrame: (Boolean) -> Unit = {},
+    onShowMediaInfo: () -> Unit = {},
     onBack: () -> Unit,
     onPlayAsAudio: () -> Unit,
     onOpenFloatingPopup: () -> Unit,
@@ -272,6 +279,36 @@ fun VideoPlayerScreen(
             runCatching { view.keepScreenOn = false }
             runCatching { controller?.show(WindowInsetsCompat.Type.systemBars()) }
             runCatching { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+        }
+    }
+
+    // HDR window color mode: Auto enables COLOR_MODE_HDR only when display reports HDR support.
+    DisposableEffect(activity, playbackState.isCurrentVideoHdr, hdrMode) {
+        val window = activity?.window
+        val previousColorMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
+            runCatching { window.colorMode }.getOrDefault(ActivityInfo.COLOR_MODE_DEFAULT)
+        } else {
+            ActivityInfo.COLOR_MODE_DEFAULT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
+            runCatching {
+                val dm = context.getSystemService(DisplayManager::class.java)
+                val displaySupportsHdr = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.isHdr ?: false
+                val targetMode = when (hdrMode) {
+                    HdrMode.AUTO -> if (playbackState.isCurrentVideoHdr && displaySupportsHdr) {
+                        ActivityInfo.COLOR_MODE_HDR
+                    } else {
+                        ActivityInfo.COLOR_MODE_DEFAULT
+                    }
+                    HdrMode.FORCE_SDR, HdrMode.OFF -> ActivityInfo.COLOR_MODE_DEFAULT
+                }
+                window.colorMode = targetMode
+            }
+        }
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
+                runCatching { window.colorMode = previousColorMode }
+            }
         }
     }
 
@@ -770,6 +807,9 @@ fun VideoPlayerScreen(
                         )
                         val infoParts = buildList {
                             playbackState.currentItem?.resolutionLabel?.let(::add)
+                            if (playbackState.isCurrentVideoHdr) {
+                                add(playbackState.hdrFormatLabel ?: "HDR")
+                            }
                             if (useTextureView) add("TEX")
                             add(playbackState.aspectMode.label)
                             if (volumeBoostPercent > 100) add("BOOST $volumeBoostPercent%")
@@ -887,6 +927,19 @@ fun VideoPlayerScreen(
                         }
                     }
                     Surface(
+                        onClick = onShowMediaInfo,
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.44f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("video_info_btn"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Info, stringResource(R.string.label_media_info), tint = Color.White)
+                        }
+                    }
+                    Surface(
                         onClick = onEnterPip,
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.44f),
@@ -987,6 +1040,52 @@ fun VideoPlayerScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.SkipNext, stringResource(R.string.cd_next), tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                    }
+                }
+
+                // Frame-step controls when paused
+                if (!playbackState.isPlaying) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(top = 132.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = { onStepFrame(false) },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("video_frame_step_back_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowLeft,
+                                    contentDescription = stringResource(R.string.cd_frame_step_back),
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { onStepFrame(true) },
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.62f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("video_frame_step_forward_btn"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowRight,
+                                    contentDescription = stringResource(R.string.cd_frame_step_forward),
+                                    tint = Color.White,
+                                )
+                            }
                         }
                     }
                 }

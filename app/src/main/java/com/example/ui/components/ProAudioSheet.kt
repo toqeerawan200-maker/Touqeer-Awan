@@ -70,6 +70,7 @@ fun VolumeBoostCard(
     isMuted: Boolean,
     onBoostChange: (Int) -> Unit,
     onToggleMute: () -> Unit,
+    onPersistEqNow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isHighBoost = boostPercent > 150
@@ -202,6 +203,7 @@ fun VolumeBoostCard(
             Slider(
                 value = boostPercent.toFloat(),
                 onValueChange = { onBoostChange(it.roundToInt()) },
+                onValueChangeFinished = onPersistEqNow,
                 valueRange = 0f..300f,
                 colors = SliderDefaults.colors(
                     thumbColor = accentColor,
@@ -257,6 +259,7 @@ fun HighEqualizerCard(
     onToggleSkipSilence: (Boolean) -> Unit,
     onPitchChange: (Float) -> Unit,
     onResetEq: () -> Unit,
+    onPersistEqNow: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -405,6 +408,7 @@ fun HighEqualizerCard(
                     Slider(
                         value = levelDb,
                         onValueChange = { onUpdateBand(idx, it) },
+                        onValueChangeFinished = onPersistEqNow,
                         valueRange = -15f..15f,
                         colors = SliderDefaults.colors(
                             thumbColor = if (eqState.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
@@ -435,6 +439,7 @@ fun HighEqualizerCard(
             Slider(
                 value = eqState.preampDb,
                 onValueChange = onUpdatePreamp,
+                onValueChangeFinished = onPersistEqNow,
                 valueRange = -12f..12f,
                 colors = SliderDefaults.colors(
                     thumbColor = MaterialTheme.colorScheme.tertiary,
@@ -459,6 +464,7 @@ fun HighEqualizerCard(
                     Slider(
                         value = eqState.bassBoost.toFloat(),
                         onValueChange = { onUpdateBass(it.roundToInt()) },
+                        onValueChangeFinished = onPersistEqNow,
                         valueRange = 0f..1000f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -478,6 +484,7 @@ fun HighEqualizerCard(
                     Slider(
                         value = eqState.virtualizer.toFloat(),
                         onValueChange = { onUpdateVirtualizer(it.roundToInt()) },
+                        onValueChangeFinished = onPersistEqNow,
                         valueRange = 0f..1000f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.secondary,
@@ -594,6 +601,7 @@ fun ProAudioBottomSheet(
     onToggleSkipSilence: (Boolean) -> Unit,
     onPitchChange: (Float) -> Unit,
     onResetEq: () -> Unit,
+    onPersistEqNow: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -618,6 +626,7 @@ fun ProAudioBottomSheet(
                 isMuted = isMuted,
                 onBoostChange = onBoostChange,
                 onToggleMute = onToggleMute,
+                onPersistEqNow = onPersistEqNow,
             )
             HighEqualizerCard(
                 eqState = eqState,
@@ -635,6 +644,7 @@ fun ProAudioBottomSheet(
                 onToggleSkipSilence = onToggleSkipSilence,
                 onPitchChange = onPitchChange,
                 onResetEq = onResetEq,
+                onPersistEqNow = onPersistEqNow,
             )
         }
     }

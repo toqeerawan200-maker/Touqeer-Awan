@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -64,6 +66,7 @@ import com.example.data.model.SortOption
 import com.example.ui.LibraryUiState
 import com.example.ui.components.EmptyMediaState
 import com.example.ui.components.FolderRow
+import com.example.ui.components.MediaThumbnail
 import com.example.ui.components.NetworkStreamDialog
 import com.example.ui.components.PermissionGateCard
 import com.example.ui.components.SortOptionsSheet
@@ -88,6 +91,10 @@ fun VideosScreen(
     onAddToPlaylist: (MediaItemData) -> Unit,
     onAddToQueue: (MediaItemData) -> Unit,
     onLockToVault: (MediaItemData) -> Unit,
+    onShare: (MediaItemData) -> Unit = {},
+    onShowInfo: (MediaItemData) -> Unit = {},
+    onRename: (MediaItemData) -> Unit = {},
+    onDelete: (MediaItemData) -> Unit = {},
     onOpenSettings: () -> Unit,
     safeModeEnabled: Boolean = false,
     onTurnSafeModeFeaturesBackOn: () -> Unit = {},
@@ -228,8 +235,8 @@ fun VideosScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SegmentedPillPair(
-                    leftLabel = "Videos",
-                    rightLabel = "Folders",
+                    leftLabel = stringResource(R.string.nav_videos),
+                    rightLabel = stringResource(R.string.label_folders),
                     rightSelected = showFolders,
                     onSelectLeft = { showFolders = false },
                     onSelectRight = { showFolders = true },
@@ -268,12 +275,25 @@ fun VideosScreen(
         }
 
         if (libraryState.isScanning) {
-            LinearProgressIndicator(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.primary,
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LinearProgressIndicator(
+                    modifier = Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = if (libraryState.scanCount > 0) "Scanning… ${libraryState.scanCount}" else "Scanning…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
 
         if (safeModeEnabled) {
@@ -405,6 +425,17 @@ fun VideosScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 4.dp, bottom = bottomContentPadding),
                 ) {
+                    if (activeFolder == null && libraryState.continueWatching.isNotEmpty() && libraryState.searchQuery.isBlank()) {
+                        item(key = "continue_watching_section", contentType = "continue_watching_header") {
+                            ContinueWatchingStrip(
+                                items = libraryState.continueWatching,
+                                progressMap = progressMap,
+                                onPlay = { item ->
+                                    onPlayQueue(libraryState.continueWatching, libraryState.continueWatching.indexOf(item).coerceAtLeast(0), true)
+                                },
+                            )
+                        }
+                    }
                     itemsIndexed(displayedVideos, key = { _, item -> item.uri }, contentType = { _, _ -> "video_list_item" }) { idx, item ->
                         val prog = progressMap[item.uri]
                         val frac = if (prog != null && prog.durationMs > 0L) {
@@ -420,6 +451,10 @@ fun VideosScreen(
                             onAddToPlaylist = { onAddToPlaylist(item) },
                             onAddToQueue = { onAddToQueue(item) },
                             onLockToVault = { onLockToVault(item) },
+                            onShare = { onShare(item) },
+                            onShowInfo = { onShowInfo(item) },
+                            onRename = { onRename(item) },
+                            onDelete = { onDelete(item) },
                         )
                     }
                 }
@@ -488,6 +523,62 @@ fun SegmentedPillPair(
                     style = MaterialTheme.typography.labelLarge,
                     color = if (rightSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingStrip(
+    items: List<MediaItemData>,
+    progressMap: Map<String, PlaybackProgressEntity>,
+    onPlay: (MediaItemData) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 10.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.label_continue_watching),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(items, key = { "cw_${it.uri}" }, contentType = { "continue_watching" }) { item ->
+                val prog = progressMap[item.uri]
+                val frac = if (prog != null && prog.durationMs > 0L) {
+                    (prog.positionMs.toFloat() / prog.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Surface(
+                    onClick = { onPlay(item) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.width(156.dp),
+                ) {
+                    Column {
+                        MediaThumbnail(
+                            item = item,
+                            progressFraction = frac,
+                            cornerRadius = 14.dp,
+                            showDurationBadge = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(92.dp),
+                        )
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
     }

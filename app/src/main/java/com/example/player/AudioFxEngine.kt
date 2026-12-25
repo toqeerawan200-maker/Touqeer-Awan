@@ -25,13 +25,20 @@ class AudioFxEngine(
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var presetReverb: PresetReverb? = null
+    @Volatile
     private var attachedSessionId: Int = 0
+    @Volatile
     private var currentState: EqualizerUiState = EqualizerUiState()
+    @Volatile
+    private var replayGainEnabled: Boolean = true
     private var equalizerUnsupported: Boolean = false
     private var bassBoostUnsupported: Boolean = false
     private var virtualizerUnsupported: Boolean = false
     private var loudnessEnhancerUnsupported: Boolean = false
     private var presetReverbUnsupported: Boolean = false
+    private val fxExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "VeloPlay-AudioFx").apply { isDaemon = true }
+    }
     private val supportedEffects: List<AudioEffect.Descriptor> by lazy {
         runCatching { AudioEffect.queryEffects()?.toList().orEmpty() }.getOrDefault(emptyList())
     }
@@ -136,25 +143,49 @@ class AudioFxEngine(
         if (!enabled) boostProcessor.spectrumAnalyzer.reset()
     }
 
+    fun setVisualizerVisible(visible: Boolean) {
+        boostProcessor.spectrumAnalyzer.visible = visible
+        if (!visible) boostProcessor.spectrumAnalyzer.reset()
+    }
+
+    fun setReplayGainEnabled(enabled: Boolean) {
+        replayGainEnabled = enabled
+        boostProcessor.replayGainDb = if (enabled) currentState.replayGainDb else 0f
+    }
+
     fun attachToSession(sessionId: Int) {
         if (sessionId == 0 || sessionId == attachedSessionId) return
-        release()
-        attachedSessionId = sessionId
-        hardwareSupported = !equalizerUnsupported && isEffectSupported(AudioEffect.EFFECT_TYPE_EQUALIZER)
-        applyState(currentState)
+        fxExecutor.execute {
+            runCatching {
+                releaseInternal()
+                attachedSessionId = sessionId
+                hardwareSupported = !equalizerUnsupported && isEffectSupported(AudioEffect.EFFECT_TYPE_EQUALIZER)
+                applyHardwareEffects(currentState)
+            }
+        }
     }
 
     fun applyState(state: EqualizerUiState) {
         currentState = state
 
-        // Always update software PCM processor immediately (works on EVERY device & emulator!)
+        // Immediate lock-free software PCM update for instant slider response
         boostProcessor.boostPercent = state.volumeBoostPercent.coerceIn(0, 300)
         boostProcessor.preampDb = if (state.enabled) state.preampDb.coerceIn(-12f, 12f) else 0f
+        boostProcessor.replayGainDb = if (replayGainEnabled) state.replayGainDb.coerceIn(-12f, 12f) else 0f
         boostProcessor.nightModeEnabled = state.nightMode
         boostProcessor.voiceClarityEnabled = state.voiceClarity
 
+        fxExecutor.execute {
+            runCatching { applyHardwareEffects(state) }
+        }
+    }
+
+    private fun applyHardwareEffects(state: EqualizerUiState) {
+        val sessionId = attachedSessionId
+        if (sessionId == 0) return
+
         val eqNeeded = state.enabled && (state.bandLevelsDb.any { it != 0f } || state.voiceClarity)
-        val eq = if (eqNeeded) ensureEqualizer(attachedSessionId) else equalizer
+        val eq = if (eqNeeded) ensureEqualizer(sessionId) else equalizer
         if (eq != null) {
             runCatching {
                 eq.enabled = state.enabled
@@ -171,7 +202,7 @@ class AudioFxEngine(
         }
         runCatching {
             if (state.enabled && state.bassBoost > 0) {
-                ensureBassBoost(attachedSessionId)?.let { bb ->
+                ensureBassBoost(sessionId)?.let { bb ->
                     bb.enabled = true
                     if (bb.strengthSupported) {
                         bb.setStrength(state.bassBoost.coerceIn(0, 1000).toShort())
@@ -183,7 +214,7 @@ class AudioFxEngine(
         }
         runCatching {
             if (state.enabled && state.virtualizer > 0) {
-                ensureVirtualizer(attachedSessionId)?.let { vz ->
+                ensureVirtualizer(sessionId)?.let { vz ->
                     vz.enabled = true
                     if (vz.strengthSupported) {
                         vz.setStrength(state.virtualizer.coerceIn(0, 1000).toShort())
@@ -196,8 +227,7 @@ class AudioFxEngine(
         runCatching {
             val boostOver100 = (state.volumeBoostPercent - 100).coerceIn(0, 200)
             if (boostOver100 > 0) {
-                ensureLoudnessEnhancer(attachedSessionId)?.let { le ->
-                    // Add up to +1200 mB hardware loudness lift alongside PCM boost for ultra-loud output
+                ensureLoudnessEnhancer(sessionId)?.let { le ->
                     val gainMb = (boostOver100 * 6).coerceIn(0, 1200)
                     le.setTargetGain(gainMb)
                     le.enabled = true
@@ -211,7 +241,7 @@ class AudioFxEngine(
         }
         runCatching {
             if (state.enabled && state.reverbPreset != ReverbPreset.NONE) {
-                ensurePresetReverb(attachedSessionId)?.let { pr ->
+                ensurePresetReverb(sessionId)?.let { pr ->
                     pr.preset = state.reverbPreset.presetId
                     pr.enabled = true
                 }
@@ -245,6 +275,12 @@ class AudioFxEngine(
     }
 
     fun release() {
+        fxExecutor.execute {
+            releaseInternal()
+        }
+    }
+
+    private fun releaseInternal() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
